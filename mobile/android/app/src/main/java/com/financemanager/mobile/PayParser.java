@@ -16,6 +16,7 @@ final class PayParser {
         String currency = "";
         String dir = "unknown";  // debit | credit | unknown
         String merchant = "";
+        boolean otp = false;     // a one-time code message: never a payment
     }
 
     private static final String NUM = "([0-9][0-9,]*(?:\\.[0-9]{1,2})?)";
@@ -28,7 +29,7 @@ final class PayParser {
     private static final Pattern DEBIT = Pattern.compile(
         "(?i)\\b(debited|debit|spent|paid|sent|transferred|purchase[ds]?|withdrawn|withdrawal|charged|deducted|payment of|pos|txn of|dr|used at|has been used|bill paid)\\b");
     private static final Pattern CREDIT = Pattern.compile(
-        "(?i)\\b(credited|received|deposited|refund(?:ed)?|cashback|reversed|cr)\\b");
+        "(?i)\\b(credited|received|deposited|refund(?:ed)?|cashback|reversed|cr|sent you|sent to you|transferred to you|paid you)\\b");
     private static final Pattern MERCHANT = Pattern.compile(
         "(?i)\\b(?:at|to|towards|@)\\s+([A-Za-z0-9][A-Za-z0-9&.'_\\- ]{1,40}?)(?=\\s+(?:on|via|ref|from|using|with|dated|is|was|has|avl|bal|upi|txn|tid|at)\\b|[.,;:\\n(]|$)");
     private static final Pattern NOT_MERCHANT = Pattern.compile(
@@ -38,7 +39,10 @@ final class PayParser {
         Result r = new Result();
         if (text == null) return r;
         String t = text.replace(' ', ' ');
-        if (OTP.matcher(t).find()) return r;
+        if (OTP.matcher(t).find()) {
+            r.otp = true;
+            return r;
+        }
 
         Matcher m = AMOUNT.matcher(t);
         while (m.find()) {
@@ -56,6 +60,7 @@ final class PayParser {
 
         Matcher d = DEBIT.matcher(t), c = CREDIT.matcher(t);
         boolean hasD = d.find(), hasC = c.find();
+        /* "Ali sent you Rs 500": the credit phrase starts where "sent" does, so it counts as money in */
         if (hasD && (!hasC || d.start() < c.start())) r.dir = "debit";
         else if (hasC) r.dir = "credit";
 

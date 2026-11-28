@@ -45,6 +45,7 @@ public class PayWatchPlugin extends Plugin {
     @Override
     public void load() {
         Notifier.ensureChannel(getContext());
+        rebind();
         Intent i = getActivity().getIntent();
         if (i != null) handleOnNewIntent(i);
     }
@@ -73,8 +74,40 @@ public class PayWatchPlugin extends Plugin {
         r.put("skipPersonal", WatchPrefs.skipPersonal(getContext()));
         r.put("apps", new JSArray(new ArrayList<>(WatchPrefs.apps(getContext()))));
         r.put("waiting", PendingStore.count(getContext()));
+        r.put("lastAt", WatchPrefs.lastAt(getContext()));
+        r.put("lastApp", WatchPrefs.lastApp(getContext()));
+        r.put("battery", batteryFree());
         r.put("sdk", Build.VERSION.SDK_INT);
         call.resolve(r);
+    }
+
+    /** Some phones (Realme, OPPO, Xiaomi…) stop the notification reader in the background: ask Android to reconnect it. */
+    private void rebind() {
+        try {
+            if (listenerEnabled() && Build.VERSION.SDK_INT >= 24)
+                android.service.notification.NotificationListenerService.requestRebind(new ComponentName(getContext(), PayListenerService.class));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private boolean batteryFree() {
+        if (Build.VERSION.SDK_INT < 23) return true;
+        android.os.PowerManager pm = (android.os.PowerManager) getContext().getSystemService(android.content.Context.POWER_SERVICE);
+        return pm != null && pm.isIgnoringBatteryOptimizations(getContext().getPackageName());
+    }
+
+    /** Battery settings, so the phone doesn't stop payment detection to save power. */
+    @PluginMethod
+    public void openBattery(PluginCall call) {
+        Intent i = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            getContext().startActivity(i);
+        } catch (Exception e) {
+            openAppInfo(call);
+            return;
+        }
+        call.resolve();
     }
 
     private boolean listenerEnabled() {
@@ -218,9 +251,12 @@ public class PayWatchPlugin extends Plugin {
     /** Hands over every waiting payment and clears the native queue. */
     @PluginMethod
     public void takePending(PluginCall call) {
-        JSObject r = new JSObject();
-        r.put("items", PendingStore.takeAll(getContext()));
-        call.resolve(r);
+        rebind();
+        try {
+            call.resolve(JSObject.fromJSONObject(PendingStore.takeAll(getContext())));
+        } catch (Exception e) {
+            call.reject("Couldn't read detected payments");
+        }
     }
 
     @PluginMethod

@@ -53,11 +53,16 @@ public class PayListenerService extends NotificationListenerService {
                 text = b.toString().trim();
             }
             String all = (title + "\n" + text).trim();
+            if (all.isEmpty()) return;
+            String name = appName(pkg);
+            WatchPrefs.markRead(this, name);
             PayParser.Result r = PayParser.parse(all);
-            if (!WatchPrefs.wanted(this, r)) return;
-
             long time = sbn.getPostTime();
-            JSONObject item = PendingStore.item("app", pkg, appName(pkg), title, text, time, r);
+            JSONObject item = PendingStore.item("app", pkg, name, title, text, time, r);
+            if (!WatchPrefs.wanted(this, r)) {
+                PendingStore.addSkipped(this, item, WatchPrefs.reason(this, r));
+                return;
+            }
             /* same notification updated or re-posted: only once */
             if (PendingStore.add(this, item, "app|" + pkg + "|" + all)) {
                 if (notify) Notifier.show(this, item);

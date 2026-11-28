@@ -36,10 +36,13 @@ public class SmsReceiver extends BroadcastReceiver {
                 String from = e.getKey(), body = e.getValue().toString();
                 if (WatchPrefs.skipPersonal(ctx) && PayParser.looksPersonal(from)) continue;
                 PayParser.Result r = PayParser.parse(body);
-                if (!WatchPrefs.wanted(ctx, r)) continue;
                 Long t = times.get(from);
                 long time = t == null || t <= 0 ? System.currentTimeMillis() : t;
                 JSONObject item = PendingStore.item("sms", from, from, from, body, time, r);
+                if (!WatchPrefs.wanted(ctx, r)) {
+                    if (r.amount > 0) PendingStore.addSkipped(ctx, item, WatchPrefs.reason(ctx, r));
+                    continue;
+                }
                 if (PendingStore.add(ctx, item, "sms|" + from + "|" + time + "|" + body)) Notifier.show(ctx, item);
             }
         } catch (Exception ignored) {

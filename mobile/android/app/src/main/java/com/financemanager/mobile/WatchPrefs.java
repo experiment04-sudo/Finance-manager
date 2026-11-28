@@ -32,9 +32,9 @@ final class WatchPrefs {
         p(c).edit().putBoolean("sms", on).apply();
     }
 
-    /** Also suggest money coming in (refunds, transfers received). Off by default. */
+    /** Also suggest money coming in (a friend paying you back, refunds). On by default. */
     static boolean credits(Context c) {
-        return p(c).getBoolean("credits", false);
+        return p(c).getBoolean("credits", true);
     }
 
     static void setCredits(Context c, boolean on) {
@@ -48,6 +48,27 @@ final class WatchPrefs {
 
     static void setSkipPersonal(Context c, boolean on) {
         p(c).edit().putBoolean("skipPersonal", on).apply();
+    }
+
+    /** Why a message wasn't suggested, in words shown to you. */
+    static String reason(Context c, PayParser.Result r) {
+        if (r.otp) return "One-time code";
+        if (r.amount <= 0) return "No amount found";
+        if ("credit".equals(r.dir) && !credits(c)) return "Money received (turned off in settings)";
+        return "Couldn't tell if money went out or came in";
+    }
+
+    /** Remembers the last notification read from a watched app, so Settings can show detection is working. */
+    static void markRead(Context c, String appName) {
+        p(c).edit().putLong("lastAt", System.currentTimeMillis()).putString("lastApp", appName).apply();
+    }
+
+    static long lastAt(Context c) {
+        return p(c).getLong("lastAt", 0);
+    }
+
+    static String lastApp(Context c) {
+        return p(c).getString("lastApp", "");
     }
 
     static boolean wanted(Context c, PayParser.Result r) {

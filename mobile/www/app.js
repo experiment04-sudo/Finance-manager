@@ -134,9 +134,13 @@ function sanitizeItem(it){
   return{id:id,src:['sms','app','paste'].indexOf(it.src)>=0?it.src:'paste',origin:sstr(it.origin,200),originName:sstr(it.originName,80),title:sstr(it.title,200),text:sstr(it.text,2000),
     time:snum(it.time)||Date.now(),amount:it.amount,currency:sstr(it.currency,6),dir:['debit','credit'].indexOf(it.dir)>=0?it.dir:'unknown',merchant:sstr(it.merchant,60),dupOf:sstr(it.dupOf,40),history:!!it.history};
 }
+function sanitizeSkipped(it){if(!it||typeof it!=='object')return null;var id=sstr(it.id,40).replace(/[^a-zA-Z0-9_-]/g,'');if(!id)return null;
+  return{id:id,src:it.src==='sms'?'sms':'app',origin:sstr(it.origin,200),originName:sstr(it.originName,80),title:sstr(it.title,200),text:sstr(it.text,2000),time:snum(it.time)||Date.now(),
+    amount:samt(it.amount)?it.amount:-1,currency:sstr(it.currency,6),dir:['debit','credit'].indexOf(it.dir)>=0?it.dir:'unknown',merchant:sstr(it.merchant,60),reason:sstr(it.reason,80)||'Not a payment'};}
 function sanitizePay(p){p=p&&typeof p==='object'?p:{};
-  var o={queue:[],seen:{},lastTracker:RID.test(p.lastTracker)?p.lastTracker:'',syncPass:sstr(p.syncPass,200)};
+  var o={queue:[],skipped:[],seen:{},lastTracker:RID.test(p.lastTracker)?p.lastTracker:'',syncPass:sstr(p.syncPass,200)};
   (Array.isArray(p.queue)?p.queue:[]).forEach(function(it){var s=sanitizeItem(it);if(s)o.queue.push(s);});o.queue=o.queue.slice(-500);
+  (Array.isArray(p.skipped)?p.skipped:[]).forEach(function(it){var x=sanitizeSkipped(it);if(x)o.skipped.push(x);});o.skipped=o.skipped.slice(-60);
   if(p.seen&&typeof p.seen==='object'){var cut=Date.now()-150*864e5;Object.keys(p.seen).slice(-3000).forEach(function(k){var v=p.seen[k];if(Array.isArray(v)){v=v.filter(function(x){return typeof x==='number'&&x>cut;}).slice(-20);if(v.length)o.seen[k.slice(0,300)]=v;}});}
   return o;
 }
@@ -146,12 +150,12 @@ var P_AMT=/(?:\b(rs\.?|inr|pkr|usd|aed|sar|eur|gbp)|(₹|\$|€|£))\s?([0-9][0-
 var P_BAL=/(bal|balance|avl|available|limit|due|outstanding|minimum|min\.?)[^0-9]{0,18}$/i;
 var P_OTP=/\b(otp|one[- ]?time|verification code|passcode|security code|do not share|never share)\b/i;
 var P_DEB=/\b(debited|debit|spent|paid|sent|transferred|purchase[ds]?|withdrawn|withdrawal|charged|deducted|payment of|pos|txn of|dr|used at|has been used|bill paid)\b/i;
-var P_CRE=/\b(credited|received|deposited|refund(?:ed)?|cashback|reversed|cr)\b/i;
+var P_CRE=/\b(credited|received|deposited|refund(?:ed)?|cashback|reversed|cr|sent you|sent to you|transferred to you|paid you)\b/i;
 var P_MER=/\b(?:at|to|towards|@)\s+([A-Za-z0-9][A-Za-z0-9&.'_\- ]{1,40}?)(?=\s+(?:on|via|ref|from|using|with|dated|is|was|has|avl|bal|upi|txn|tid|at)\b|[.,;:\n(]|$)/gi;
 var P_NOTMER=/^(?:(?:your|ur|a\/?c|ac|acct|account|card|you|the|beneficiary|mobile)\b|(?:rs|inr|pkr|usd)\b|[0-9₹$€£])/i;
 function parsePayment(text){
-  var r={amount:-1,currency:'',dir:'unknown',merchant:''};var t=String(text||'').replace(/ /g,' ');
-  if(!t||P_OTP.test(t))return r;
+  var r={amount:-1,currency:'',dir:'unknown',merchant:'',otp:false};var t=String(text||'').replace(/ /g,' ');
+  if(!t)return r;if(P_OTP.test(t)){r.otp=true;return r;}
   P_AMT.lastIndex=0;var m;
   while((m=P_AMT.exec(t))){var before=t.slice(Math.max(0,m.index-30),m.index);if(P_BAL.test(before))continue;
     var n=m[3]!=null?m[3]:m[4],c=Math.round(parseFloat(String(n).replace(/,/g,''))*100);if(!(c>0)||c>1e14)continue;
@@ -423,9 +427,9 @@ function render(){
   var h='<header><h1>Finance Manager</h1><span class="hr"><button id="status" class="'+si[1]+'" data-act="go" data-h="settings">'+esc(si[0])+'</button><button class="icon" data-act="theme" title="Dark mode" aria-label="Switch dark mode">'+(isDark()?'☀️':'🌙')+'</button></span></header>';
   if(typeof updReady!=='undefined'&&updReady)h+='<div class="card" style="display:flex;align-items:center;gap:10px;margin-bottom:12px;border-color:var(--acc)"><span class="grow"><b>Update ready</b><span class="s" style="display:block">It installs when you finish this screen.</span></span><button class="btn pri sm" data-act="doupdate">Update now</button></div>';
   h+=({home:vHome,tracker:vTracker,add:vForm,edit:vForm,friends:vFriends,friend:vFriend,me:vMe,tfriend:vTFriend,settings:vSettings,review:vReview}[view]||vHome)();
-  var cur=(view==='friends'||view==='friend')?'friends':view==='settings'?'settings':view==='me'?'me':'home';
-  var tabs=[['home','▤','Trackers'],['me','◔','My spending'],['friends','☺','Friends'],['settings','⚙','Settings']];
-  if(!formView)h+='<nav><div class="in">'+tabs.map(function(t){return '<a href="#'+t[0]+'" class="'+(cur===t[0]?'on':'')+'"><span class="i">'+t[1]+'</span>'+t[2]+'</a>';}).join('')+'</div></nav>';
+  var cur=(view==='friends'||view==='friend')?'friends':view==='settings'?'settings':view==='me'?'me':view==='review'?'review':'home';
+  var tabs=[['home','▤','Trackers'],['me','◔','Spending'],['review','🔔','Notifications'],['friends','☺','Friends'],['settings','⚙','Settings']];
+  if(!formView)h+='<nav><div class="in">'+tabs.map(function(t){return '<a href="#'+t[0]+'" class="'+(cur===t[0]?'on':'')+'"><span class="i">'+t[1]+(t[0]==='review'&&PAY.queue.length?'<span class="badge">'+(PAY.queue.length>99?'99+':PAY.queue.length)+'</span>':'')+'</span>'+t[2]+'</a>';}).join('')+'</div></nav>';
   if(modal)h+='<div class="modal" data-act="mclose"><div class="card" data-stop="1"><h3>'+esc(modal.title)+'</h3>'+(modal.body||'')+
     '<div class="btns"><button class="btn" data-act="mclose">'+(modal.ok?'Cancel':'Close')+'</button>'+(modal.ok?'<button class="btn '+(modal.danger?'danger':'pri')+'" data-act="mok">'+esc(modal.ok)+'</button>':'')+'</div></div></div>';
   root.innerHTML=h;
@@ -889,8 +893,18 @@ function curOf(it){var c=String(it.currency||'').toUpperCase();return c==='RS'?'
 function itemMoney(it){return (curOf(it)?curOf(it)+' ':'')+num(it.amount);}
 function maybeEntered(it){var d=localDate(it.time);return S.txns.some(function(t){return t.amount===it.amount&&t.date===d;});}
 function pullPending(){if(!NATIVE)return Promise.resolve(0);
-  return nat('PayWatch','takePending').then(function(r){var n=addItems(r&&r.items);if(n){refreshAfterPay();}return n;},function(){return 0;});}
-function refreshAfterPay(){if(view==='home'||view==='review')softRender();}
+  return nat('PayWatch','takePending').then(function(r){var n=addItems(r&&r.items),k=addSkipped(r&&r.skipped);if(n||k){refreshAfterPay();}return n;},function(){return 0;});}
+/* messages from watched apps that weren't turned into suggestions, with the reason: shown so nothing is silently lost */
+function addSkipped(list){var n=0;(list||[]).forEach(function(x){var it=sanitizeSkipped(x);if(!it)return;
+  if(PAY.skipped.some(function(q){return q.text===it.text&&q.title===it.title&&q.origin===it.origin;}))return;
+  if(PAY.skipped.some(function(q){return q.id===it.id;}))it.id=it.id+uid().slice(0,3);
+  PAY.skipped.push(it);n++;});
+  if(n){PAY.skipped.sort(function(a,b){return a.time-b.time;});PAY.skipped=PAY.skipped.slice(-60);persist();}return n;}
+function skippedById(id){return PAY.skipped.filter(function(q){return q.id===id;})[0]||null;}
+function skippedToQueue(id,dir){var it=skippedById(id);if(!it||!(it.amount>0))return;
+  PAY.skipped=PAY.skipped.filter(function(q){return q!==it;});
+  var q=JSON.parse(JSON.stringify(it));q.dir=dir;delete q.reason;q.id='k'+q.id;addItems([q]);persist();}
+function refreshAfterPay(){if(view==='home'||view==='review')softRender();else{var n=document.querySelector('nav a[href="#review"]');if(n)softRender();}}
 
 function startFromItem(it,tid){
   draft=newDraft(tid);draft.amount=cStr(it.amount);draft.desc=(it.merchant||'').slice(0,80);draft.date=localDate(it.time);
@@ -915,9 +929,11 @@ function friendPaid(it,fid){
 function vReview(){
   var q=PAY.queue.slice().reverse();
   if(P.focus){var fi=q.filter(function(x){return x.id===P.focus;})[0];if(fi)q=[fi].concat(q.filter(function(x){return x!==fi;}));}
-  var h='<button class="back" data-act="go" data-h="home">‹ Trackers</button><div class="title"><h3>To review'+(q.length?' ('+q.length+')':'')+'</h3>'+(q.length?'<button class="btn sm" data-act="rvclear">Dismiss all</button>':'')+'</div>';
-  if(!q.length){h+='<div class="card empty">Nothing to review. Payments spotted in your bank SMS'+(NATIVE?' and app notifications':'')+' show up here, and you get a notification for each one.</div>';
-    h+='<div class="btns"><button class="btn" data-act="go" data-h="settings">Detection settings</button>'+(NATIVE?'':'<button class="btn pri" data-act="pastesms">📋 Paste a bank SMS</button>')+'</div>';return h;}
+  var h='<div class="title"><h3>Notifications</h3>'+(q.length?'<button class="btn sm" data-act="rvclear">Dismiss all</button>':'')+'</div>';
+  h+=NATIVE?healthLine():'<div class="btns" style="margin-top:0"><button class="btn pri full" data-act="pastesms">📋 Paste a bank SMS</button></div>';
+  h+='<h2>Waiting for you'+(q.length?' ('+q.length+')':'')+'</h2>';
+  if(!q.length){h+='<div class="card empty">Nothing waiting. Payments spotted in your bank SMS'+(NATIVE?' and in the apps you watch':'')+' show up here until you add or dismiss them.</div>';
+    if(NATIVE)h+='<div class="btns"><button class="btn" data-act="go" data-h="settings">Detection settings</button></div>';return h+skippedList();}
   h+=q.map(function(it){var credit=it.dir==='credit',when=new Date(it.time);
     var tags=(it.history?'<span class="tag">from history</span>':'')+(it.dupOf&&itemById(it.dupOf)?'<span class="tag warn">maybe a repeat</span>':'')+(maybeEntered(it)?'<span class="tag warn">maybe already added</span>':'');
     return '<div class="card rv'+(it.id===P.focus?' focus':'')+'"><div class="rvtop"><span class="grow"><span class="rvamt '+(credit?'pos':'')+'">'+(credit?'+':'')+esc(itemMoney(it))+'</span>'+
@@ -927,15 +943,29 @@ function vReview(){
       '<div class="btns">'+(credit?'<button class="btn pri" data-act="rvpaid" data-id="'+it.id+'">Friend paid me back</button>':'<button class="btn pri" data-act="rvadd" data-id="'+it.id+'">Add expense</button>')+
       '<button class="btn" data-act="rvdrop" data-id="'+it.id+'">'+(credit?'Ignore':'Not an expense')+'</button></div></div>';}).join('<div style="height:10px"></div>');
   h+='<div class="note">Nothing is saved until you tap Add and then Save. The amount, date and place are filled in for you; check them first.</div>';
-  return h;
+  return h+skippedList();
 }
+function healthLine(){
+  if(!WS){loadWS();return '';}
+  var on=WS.listener&&WS.apps.length,sms=WS.sms&&WS.smsOn;
+  if(!on&&!sms)return '<button class="card rvbar" data-act="go" data-h="settings"><span class="rvdot warn">!</span><span class="grow"><b>Detection is off</b><span class="s" style="display:block">Turn on Bank SMS or App notifications in Settings.</span></span><span class="s">›</span></button>';
+  var parts=[];if(sms)parts.push('bank SMS');if(on)parts.push(WS.apps.length+' app'+(WS.apps.length===1?'':'s'));
+  return '<div class="note">✓ Watching '+esc(parts.join(' and '))+(WS.lastAt?' · last read '+esc(WS.lastApp||'')+' '+esc(agoT(WS.lastAt)):on?' · nothing read from your apps yet':'')+'</div>';}
+function agoT(t){var s=Math.round((Date.now()-t)/1000);if(s<60)return 'just now';if(s<3600)return Math.round(s/60)+' min ago';if(s<86400)return Math.round(s/3600)+' h ago';return dfmt(localDate(t));}
+function skippedList(){var sk=PAY.skipped.slice().reverse();if(!sk.length)return '';
+  return '<h2>Not added automatically ('+sk.length+')</h2><div class="note" style="margin-top:-2px">Messages from your watched apps that didn’t look like a payment out. If one was, add it here.</div>'+
+    sk.map(function(it){return '<div class="card rv sk"><div class="rvtop"><span class="grow"><span class="t">'+(it.amount>0?esc(itemMoney(it))+' · ':'')+esc(it.originName||it.origin)+'</span><span class="s">'+esc(dfmt(localDate(it.time)))+' '+esc(new Date(it.time).toTimeString().slice(0,5))+' · <span class="tag warn">'+esc(it.reason)+'</span></span></span></div>'+
+      '<div class="s skmsg">'+esc((it.title&&it.title!==it.originName?it.title+' — ':'')+it.text)+'</div>'+
+      '<div class="btns">'+(it.amount>0?'<button class="btn sm" data-act="skout" data-id="'+it.id+'">It’s a payment I made</button><button class="btn sm" data-act="skin" data-id="'+it.id+'">Money I received</button>':'')+'<button class="btn sm" data-act="skdrop" data-id="'+it.id+'">Dismiss</button></div></div>';}).join('<div style="height:8px"></div>')+
+    '<div class="btns"><button class="btn sm" data-act="skclear">Clear this list</button></div>';}
 function reviewBar(){var n=PAY.queue.length;if(!n)return '';
-  return '<button class="card rvbar" data-act="go" data-h="review"><span class="rvdot">'+n+'</span><span class="grow"><b>'+n+' payment'+(n===1?'':'s')+' to review</b><span class="s" style="display:block">Spotted in your '+(NATIVE?'SMS and app notifications':'messages')+'. Tap to add them.</span></span><span class="s">›</span></button>';}
+  return '<button class="card rvbar" data-act="go" data-h="review"><span class="rvdot">'+n+'</span><span class="grow"><b>'+n+' transaction'+(n===1?'':'s')+' waiting in Notifications</b><span class="s" style="display:block">Spotted in your '+(NATIVE?'SMS and app notifications':'messages')+'. Tap to add them.</span></span><span class="s">›</span></button>';}
 
 /* native watcher status (Android) */
 var WS=null,BIO=null,APPS=null,APPSEL=null,APPQ='',SCANNING=false;
-function loadWS(){if(!NATIVE)return Promise.resolve();
-  return Promise.all([nat('PayWatch','status').catch(function(){return null;}),nat('Vault','available').catch(function(){return null;})]).then(function(r){WS=r[0];BIO=r[1];if(view==='settings'&&!modal)softRender();});}
+var wsBusy=false;
+function loadWS(){if(!NATIVE||wsBusy)return Promise.resolve();wsBusy=true;
+  return Promise.all([nat('PayWatch','status').catch(function(){return null;}),nat('Vault','available').catch(function(){return null;})]).then(function(r){wsBusy=false;WS=r[0];BIO=r[1];if((view==='settings'||view==='review')&&!modal)softRender();});}
 function onOff(on,txt){return '<span class="pill2 '+(on?'on':'')+'">'+(on?'✓ ':'')+esc(txt)+'</span>';}
 function detectSettings(){
   var h='<h2>Payment detection</h2><div class="card">';
@@ -955,6 +985,8 @@ function detectSettings(){
   h+='<div class="prow"><span class="grow"><span class="t">Bank SMS</span><span class="s">'+(WS.sms&&WS.smsOn?'New bank SMS are checked as they arrive':'Read payment SMS from your bank')+'</span></span>'+(WS.sms&&WS.smsOn?'<button class="btn sm" data-act="wsmsoff">Turn off</button>':'<button class="btn sm pri" data-act="wsms">Turn on</button>')+'</div>';
   h+='<div class="prow"><span class="grow"><span class="t">App notifications</span><span class="s">'+(WS.listener?(WS.apps.length?'Watching '+WS.apps.length+' app'+(WS.apps.length===1?'':'s'):'On, but no apps picked yet'):'Read payment alerts from apps you pick')+'</span></span>'+(WS.listener?onOff(true,'On'):'<button class="btn sm pri" data-act="wlistener">Turn on</button>')+'</div>';
   h+='<div class="btns"><button class="btn" data-act="wapps">Choose apps to watch'+(WS.apps.length?' ('+WS.apps.length+')':'')+'</button></div>';
+  if(WS.listener)h+='<div class="note">'+(WS.lastAt?'Last notification read: <b>'+esc(WS.lastApp)+'</b>, '+esc(agoT(WS.lastAt))+'.':'No notification read from your watched apps yet. Make a small payment to test, or check the apps you picked.')+'</div>';
+  h+='<div class="prow"><span class="grow"><span class="t">Keep detection running</span><span class="s">'+(WS.battery?'Battery saver won’t stop it':'Some phones (Realme, OPPO, Xiaomi, Vivo…) stop it to save battery. Set Finance to <b>Don’t optimise</b> / <b>Unrestricted</b>.')+'</span></span>'+(WS.battery?onOff(true,'OK'):'<button class="btn sm pri" data-act="wbattery">Fix</button>')+'</div>';
   h+='<div class="sl" style="margin-top:16px">Find past payments in your SMS</div><div class="btns" style="margin-top:0">'+[7,30,90].map(function(d){return '<button class="btn sm" data-act="wscan" data-d="'+d+'"'+(SCANNING?' disabled':'')+'>'+(d===7?'Last week':'Last '+d+' days')+'</button>';}).join('')+'</div>';
   h+='<div class="sl" style="margin-top:16px">Options</div><div class="chips"><button class="chip'+(WS.credits?' on':'')+'" data-act="wopt" data-o="credits">Also money received</button><button class="chip'+(WS.skipPersonal?' on':'')+'" data-act="wopt" data-o="skipPersonal">Skip SMS from phone numbers</button></div>';
   h+='<details class="rvmsg"><summary>Can’t turn something on?</summary><div class="note">On Android 13 and newer, apps installed outside the Play Store need one extra step before they’re allowed to read SMS or notifications: open <b>App info</b> → the <b>⋮</b> menu (top right) → <b>Allow restricted settings</b>, then come back and tap Turn on again.</div><div class="btns"><button class="btn sm" data-act="wappinfo">Open App info</button></div>'+
@@ -1081,6 +1113,11 @@ function payAct(a,el,id){var it;
   case 'wsmsoff':nat('PayWatch','setOptions',{smsOn:false}).then(function(s){WS=s;render();});return true;
   case 'wlistener':allowAway();nat('PayWatch','openListenerSettings');toast('Find Finance in the list and switch it on');return true;
   case 'wappinfo':allowAway();nat('PayWatch','openAppInfo');return true;
+  case 'wbattery':allowAway();nat('PayWatch','openBattery');toast('Find Finance and choose Don’t optimise / Unrestricted');return true;
+  case 'skout':skippedToQueue(id,'debit');toast('Moved to Waiting for you');render();return true;
+  case 'skin':skippedToQueue(id,'credit');toast('Moved to Waiting for you');render();return true;
+  case 'skdrop':PAY.skipped=PAY.skipped.filter(function(q){return q.id!==id;});persist();render();return true;
+  case 'skclear':PAY.skipped=[];persist();render();return true;
   case 'wapps':openApps();return true;
   case 'wappt':var pk=el.dataset.pkg;APPSEL[pk]=!APPSEL[pk];var al=document.getElementById('applist');if(al){var y=al.scrollTop;al.innerHTML=appsModal();al.scrollTop=y;}return true;
   case 'wopt':var on={};on[el.dataset.o]=!WS[el.dataset.o];nat('PayWatch','setOptions',on).then(function(s){WS=s;render();});return true;
@@ -1118,7 +1155,7 @@ function openPending(id){var it=itemById(id);if(!it){go('review');return;}
 if(NATIVE){
   try{window.Capacitor.addListener('PayWatch','pendingTap',function(d){var id=d&&d.id;pullPending().then(function(){if(id)openPending(String(id));});});}catch(e){}
   pullPending();
-  document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'){pullPending();WS=null;if(view==='settings')loadWS();}});
+  document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'){pullPending();WS=null;if(view==='settings'||view==='review')loadWS();}});
 }
 root.addEventListener('input',function(e){if(e.target.id==='appq'){APPQ=e.target.value;var al=document.getElementById('applist');if(al)al.innerHTML=appsModal();}});
 onSaveError=function(e){toast(/quota|full/i.test(String(e&&(e.name+e.message)))?'Phone storage is full — couldn’t save.':'Couldn’t save your last change. Try again.');};
@@ -1126,7 +1163,7 @@ if(B0.notice)setTimeout(function(){modal={title:'Restored from backup',body:'<di
 
 enter();render();
 /* ---------- automatic app updates ---------- */
-var APP_VERSION=1,updReady=false,swReg=null;
+var APP_VERSION=2,updReady=false,swReg=null;
 function busy(){return view==='add'||view==='edit'||!!modal||!!payForm;}
 var updTarget=0;
 function applyUpdate(target){updTarget=target||updTarget;

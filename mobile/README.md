@@ -23,7 +23,14 @@ The same Finance Manager (trackers, splits, paid-back marks, My spending, Excel 
    - **Notifications → Allow.**
    - **Bank SMS → Turn on** and allow SMS access.
    - **App notifications → Turn on.** Android opens a list: switch on *Finance*. Then **Choose apps to watch** and tick your bank and wallet apps.
+   - **Keep detection running → Fix**, then set Finance to *Don't optimise* / *Unrestricted*. Realme, OPPO, Xiaomi and Vivo phones otherwise stop detection to save battery.
    - Optionally, **Find past payments → Last 30 days** to review earlier payments in one go.
+5. Make a small test payment. It should appear in the **🔔 Notifications** tab within seconds, and Settings shows *Last notification read: <app>*.
+
+### The Notifications tab
+- **Waiting for you:** every detected transaction you haven't answered yet, with **Add expense** / **Not an expense** (or **Friend paid me back** for money received). The bell shows how many are waiting.
+- **Not added automatically:** messages from your watched apps (and bank SMS with an amount) that the app read but didn't suggest, with the reason: *money received (turned off)*, *no amount found*, *one-time code*, or *couldn't tell the direction*. If one was a real transaction, tap **It's a payment I made** or **Money I received** to move it up.
+- The top line shows what's being watched and the last notification read, so you can tell detection is alive.
 
 **"Restricted setting" / the switch is greyed out?** On Android 13 and newer, apps installed outside the Play Store need one extra step before they may read SMS or notifications. Open **Settings → Apps → Finance** (or tap *Open App info* in the app), tap **⋮** at the top right, then **Allow restricted settings**. Then go back and turn the setting on again.
 
@@ -32,7 +39,7 @@ The same Finance Manager (trackers, splits, paid-back marks, My spending, Excel 
 ### What the app can and can't see
 - **SMS:** new SMS as they arrive, and your inbox when *you* tap *Find past payments*. SMS from plain phone numbers (people, not banks) are skipped by default. One-time codes (OTP) are always ignored.
 - **Notifications:** only from the apps you ticked. Android shows an app the notifications that arrive, plus those still in the notification shade. The system's own *Notification history* isn't open to other apps, so notifications you'd already cleared before installing can't be read.
-- **Money in** (credits, refunds) is ignored unless you turn on *Also money received*. Then it offers *Friend paid me back*.
+- **Money in** ("Ali sent you PKR 500", credits, refunds) is suggested too, as *Friend paid me back*. Turn off *Also money received* to skip it; it then appears under *Not added automatically*.
 - The same payment arriving by SMS **and** from the bank app is marked *maybe a repeat*. One that matches an expense you already added on the same day is marked *maybe already added*.
 
 ## iPhone: install
