@@ -1,0 +1,14 @@
+[
+  {"t":"PKR 1,500.00 has been debited from your A/C **1234 at FOODPANDA on 28-Nov-26. Avl Bal PKR 45,210.50","amount":150000,"dir":"debit","merchant":"FOODPANDA"},
+  {"t":"Dear Customer, Rs.2,350 spent on your HBL Debit Card ending 4321 at CARREFOUR LAHORE on 27/11/2026. Available balance Rs.10,000","amount":235000,"dir":"debit","merchant":"CARREFOUR LAHORE"},
+  {"t":"You have sent Rs. 500 to Ali Khan via JazzCash. TID 1234567890. Balance Rs. 1,200","amount":50000,"dir":"debit","merchant":"Ali Khan"},
+  {"t":"Rs 5,000.00 credited to your account XX9876 from AHMED RAZA on 26-11-2026. Bal Rs 25,000","amount":500000,"dir":"credit","merchant":""},
+  {"t":"INR 349.00 debited from A/c XX1122 on 28Nov. UPI to SWIGGY. Ref 432112. Avl bal INR 9,021.10","amount":34900,"dir":"debit","merchant":"SWIGGY"},
+  {"t":"Your OTP for transaction of Rs 2,000 at DARAZ is 482913. Do not share it with anyone.","amount":-1,"dir":"unknown","merchant":""},
+  {"t":"₹1,299 paid to Amazon using your card ending 0099","amount":129900,"dir":"debit","merchant":"Amazon"},
+  {"t":"Get cashback up to Rs 500 on your next order!","amount":50000,"dir":"credit","merchant":""},
+  {"t":"Your bill of PKR 3,420 for K-Electric has been paid successfully.","amount":342000,"dir":"debit","merchant":""},
+  {"t":"Payment of Rs.1,250.75 towards CAREEM NETWORKS was successful on 28/11","amount":125075,"dir":"debit","merchant":"CAREEM NETWORKS"},
+  {"t":"Meeting at 5pm tomorrow, bring the documents","amount":-1,"dir":"unknown","merchant":""},
+  {"t":"Avl Bal: PKR 12,000. PKR 800 withdrawn from ATM at BLUE AREA ISB","amount":80000,"dir":"debit","merchant":"BLUE AREA ISB"}
+]

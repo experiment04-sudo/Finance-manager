@@ -1,0 +1,10 @@
+{
+  "appId": "com.financemanager.mobile",
+  "appName": "Finance",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  }
+}

@@ -1,0 +1,68 @@
+# Builds the Android app (mobile/) and publishes the APK as a GitHub Release.
+# Runs when you push a tag like v1.1, or by hand: Actions → Android app → Run workflow.
+# Needs two repository secrets (Settings → Secrets and variables → Actions):
+#   FM_KEYSTORE_BASE64    the signing key, base64-encoded (keystore-base64.txt)
+#   FM_KEYSTORE_PASSWORD  its password (password.txt)
+# Every version must be signed with this same key, or Android won't install it over the old one.
+name: Android app
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Check the signing key is set up
+        env:
+          KS: ${{ secrets.FM_KEYSTORE_BASE64 }}
+          PW: ${{ secrets.FM_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KS" ] || [ -z "$PW" ]; then
+            echo "::error::Add the FM_KEYSTORE_BASE64 and FM_KEYSTORE_PASSWORD secrets first (see mobile/README.md)."
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm test
+      - run: npx cap sync android
+      - name: Build the signed APK
+        env:
+          KS: ${{ secrets.FM_KEYSTORE_BASE64 }}
+          FM_KEYSTORE_PASSWORD: ${{ secrets.FM_KEYSTORE_PASSWORD }}
+        run: |
+          echo "$KS" | base64 -d > "$RUNNER_TEMP/release.jks"
+          export FM_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
+          cd android && ./gradlew assembleRelease --no-daemon
+          rm -f "$RUNNER_TEMP/release.jks"
+      - name: Name the APK
+        run: |
+          V="${GITHUB_REF_NAME}"; case "$V" in v*) ;; *) V="build-${GITHUB_RUN_NUMBER}";; esac
+          cp android/app/build/outputs/apk/release/app-release.apk "Finance-$V.apk"
+          echo "APK=mobile/Finance-$V.apk" >> "$GITHUB_ENV"
+          echo "TAG=$V" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Finance-apk
+          path: ${{ env.APK }}
+      - name: Publish a release
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$TAG" "$APK" --title "Finance $TAG" --notes "Install Finance-$TAG.apk on your Android phone. It updates the app in place; your data stays."
