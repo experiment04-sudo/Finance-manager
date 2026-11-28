@@ -1,0 +1,45 @@
+# Builds the Windows app (desktop/): a normal installer and a portable .exe, published with the GitHub Release.
+# Runs when you push a tag like v1.4, or by hand: Actions → Windows app → Run workflow.
+# The app isn't code-signed, so Windows shows "Windows protected your PC" the first time: More info → Run anyway.
+name: Windows app
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Test sign-in and Drive logic
+        run: npm test
+      - name: Build installer and portable app
+        run: |
+          npm run copy-web
+          npx electron-builder --win nsis portable --x64 --publish never -c.portable.artifactName='Finance-${version}-portable.${ext}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Finance-Windows
+          path: |
+            desktop/dist/Finance-Setup-*.exe
+            desktop/dist/Finance-*-portable.exe
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Finance $GITHUB_REF_NAME" --notes "Phone: install the .apk (updates in place; your data stays). Windows: Finance-Setup .exe (or the portable .exe)."
+          gh release upload "$GITHUB_REF_NAME" dist/Finance-Setup-*.exe dist/Finance-*-portable.exe --clobber

@@ -115,7 +115,8 @@ function writeData(obj){
 }
 function wipeAll(){var ks=[];try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(k&&k.indexOf('fmm-')===0)ks.push(k);}ks.forEach(function(k){localStorage.removeItem(k);});}catch(e){}
   try{sessionStorage.clear();}catch(e){}
-  return Promise.all([nat('PayWatch','wipe').catch(function(){}),nat('Vault','disable').catch(function(){})]);}
+  var dk=window.fmDesk&&typeof window.fmDesk.call==='function'?window.fmDesk.call('wipe',{}).catch(function(){}):null;
+  return Promise.all([nat('PayWatch','wipe').catch(function(){}),nat('Vault','disable').catch(function(){}),nat('Cloud','driveDisconnect').catch(function(){}),nat('Cloud','forgetFolder').catch(function(){}),dk]);}
 
 /* ---------- encrypted files (sync between devices, backups) ---------- */
 function encFile(kind,obj,pass){var salt=rnd(16);
@@ -159,8 +160,12 @@ function sanitizeItem(it){
 function sanitizeSkipped(it){if(!it||typeof it!=='object')return null;var id=sstr(it.id,40).replace(/[^a-zA-Z0-9_-]/g,'');if(!id)return null;
   return{id:id,src:it.src==='sms'?'sms':'app',origin:sstr(it.origin,200),originName:sstr(it.originName,80),title:sstr(it.title,200),text:sstr(it.text,2000),time:snum(it.time)||Date.now(),
     amount:samt(it.amount)?it.amount:-1,currency:sstr(it.currency,6),dir:['debit','credit'].indexOf(it.dir)>=0?it.dir:'unknown',merchant:sstr(it.merchant,60),reason:sstr(it.reason,80)||'Not a payment'};}
+function sanitizeAuto(a){a=a&&typeof a==='object'?a:{};var k=sstr(a.k,64),salt=sstr(a.salt,40),ok=/^[A-Za-z0-9+\/]{43}=$/.test(k)&&/^[A-Za-z0-9+\/]{22}==$/.test(salt);
+  return{k:ok?k:'',salt:ok?salt:'',iter:ok&&a.iter>=100000&&a.iter<=5000000?a.iter:ITER,fileOn:!!a.fileOn,fileAt:snum(a.fileAt),fileErr:sstr(a.fileErr,160),ffp:sstr(a.ffp,30),
+    driveOn:!!a.driveOn,syncAt:snum(a.syncAt),driveErr:sstr(a.driveErr,160),dfp:sstr(a.dfp,30),
+    pk:ok&&/^[A-Za-z0-9+\/]{43}=$/.test(sstr(a.pk,64))&&/^[A-Za-z0-9+\/]{22}==$/.test(sstr(a.psalt,40))?a.pk:'',psalt:ok?sstr(a.psalt,40):'',piter:ok&&a.piter>=100000&&a.piter<=5000000?a.piter:0};}
 function sanitizePay(p){p=p&&typeof p==='object'?p:{};
-  var o={queue:[],skipped:[],history:[],seen:{},lastTracker:RID.test(p.lastTracker)?p.lastTracker:'',syncPass:sstr(p.syncPass,200),lastBackup:snum(p.lastBackup),nagAt:snum(p.nagAt)};
+  var o={queue:[],skipped:[],history:[],seen:{},lastTracker:RID.test(p.lastTracker)?p.lastTracker:'',syncPass:sstr(p.syncPass,200),lastBackup:snum(p.lastBackup),nagAt:snum(p.nagAt),auto:sanitizeAuto(p.auto)};
   (Array.isArray(p.history)?p.history:[]).forEach(function(x){if(!x||!samt(x.amount))return;
     o.history.push({id:sstr(x.id,44),time:snum(x.time),at:snum(x.at),app:sstr(x.app,40),amount:x.amount,currency:sstr(x.currency,6),dir:x.dir==='credit'?'credit':'debit',name:sstr(x.name,40),
       status:['expense','income','paidback','ignored'].indexOf(x.status)>=0?x.status:'ignored'});});
@@ -287,7 +292,7 @@ if(V&&V.bio&&NATIVE&&!failWait())setTimeout(tryBio,250);
    ===================================================================================== */
 function startApp(B0){
 var PAY=sanitizePay(B0.pay);
-function persist(){return saveData(function(){return{S:S,pay:PAY};});}
+function persist(){var p=saveData(function(){return{S:S,pay:PAY};});autoTick();return p;}
 /* ---------- local storage ---------- */
 function blank(){return{v:2,currency:'Rs',cfgU:0,friends:[],trackers:[],txns:[],income:[],dead:{},updatedAt:0};}
 function uid(){return Math.random().toString(36).slice(2,9).replace(/[^a-z0-9]/g,'x');}
@@ -430,7 +435,7 @@ function parseHash(){var h=(location.hash||'').slice(1),m;P={};
   else if((m=/^f-([a-z0-9]+)$/.exec(h))&&friend(m[1])){view='friend';P.f=m[1];}
   else if((m=/^rv-([a-zA-Z0-9_-]+)$/.exec(h))){view='review';P.focus=m[1];}
   else if((m=/^inc-(new|[a-z0-9]+)$/.exec(h))){view='incform';P.inc=m[1];}
-  else if((m=/^set-(security|detect|data|general|about)$/.exec(h))){view='settings';P.sub=m[1];}
+  else if((m=/^set-(security|detect|data|general|about|google)$/.exec(h))){view='settings';P.sub=m[1];}
   else if(h==='income')view='income';
   else if(h==='friends'||h==='settings'||h==='me'||h==='review')view=h;
   else view='home';}
@@ -1028,9 +1033,9 @@ function skippedToQueue(id,dir){var it=skippedById(id);if(!it||!(it.amount>0))re
   var q=JSON.parse(JSON.stringify(it));q.dir=dir;delete q.reason;q.id='k'+q.id;addItems([q]);persist();}
 function reviewBar(){var n=PAY.queue.length,h='';
   if(n)h+='<button class="card rvbar" data-act="go" data-h="review"><span class="grow"><b>'+n+' transaction'+(n===1?'':'s')+' waiting</b><span class="s" style="display:block">Found in your '+(NATIVE?'SMS and app notifications':'messages')+'. Review them in Inbox.</span></span><span class="s">›</span></button>';
-  if(backupDue()&&!(PAY.nagAt>Date.now()-7*864e5))h+='<div class="card nag"><span class="grow"><b>No backup yet</b><span class="s" style="display:block">'+(PAY.lastBackup?'Your last backup is over a month old.':'If this phone is lost, a backup file is the only way to get your data back.')+'</span></span><button class="btn sm" data-act="go" data-h="set-data">Back up</button><button class="linkbtn" data-act="nagoff">Later</button></div>';
+  if(backupDue()&&!(PAY.nagAt>Date.now()-7*864e5))h+='<div class="card nag"><span class="grow"><b>No backup yet</b><span class="s" style="display:block">'+(lastSafe()?'Your last backup is over a month old.':'If this phone is lost, a backup is the only way to get your data back. Turn on automatic backup in Settings.')+'</span></span><button class="btn sm" data-act="go" data-h="set-data">Back up</button><button class="linkbtn" data-act="nagoff">Later</button></div>';
   return h;}
-function backupDue(){return (S.txns.length+S.income.length)>=5&&(!PAY.lastBackup||PAY.lastBackup<Date.now()-30*864e5);}
+function backupDue(){var t=lastSafe();return (S.txns.length+S.income.length)>=5&&(!t||t<Date.now()-30*864e5);}
 
 /* =====================================================================================
    Income
@@ -1215,17 +1220,18 @@ function vSettings(){
   if(sub==='data')return subHead('Sync and backup')+dataSettings();
   if(sub==='general')return subHead('General')+generalSettings();
   if(sub==='about')return subHead('About and privacy')+aboutPage();
+  if(sub==='google')return googleGuide();
   if(NATIVE&&!WS)loadWS();
   var det=!NATIVE?'Paste bank SMS (iPhone)':!WS?'…':[(WS.sms&&WS.smsOn)?'Bank SMS':'',WS.listener&&WS.apps.length?WS.apps.length+' app'+(WS.apps.length===1?'':'s'):''].filter(Boolean).join(' · ')||'Off';
-  var bk=PAY.lastBackup?'Last backup '+agoT(PAY.lastBackup):'No backup yet';
+  var bk=autoSummary()||(PAY.lastBackup?'Last backup '+agoT(PAY.lastBackup):'No backup yet');
   var h='<div class="title"><h3>Settings</h3></div><div class="list">'+
     setRow('security','Security',(V.bio&&NATIVE?'Fingerprint · ':'')+(V.kind==='pin'?'PIN':'Passphrase')+' · '+(pr.lockAfter===0?'locks right away':'locks after '+lockLabel(pr.lockAfter)))+
     setRow('detect','Transaction detection',esc(det),NATIVE&&WS&&det==='Off')+
-    setRow('data','Sync and backup',esc(bk),backupDue())+
+    setRow('data','Sync and backup',esc(bk),backupDue()||autoProblem())+
     setRow('general','General','Currency '+esc(S.currency||'none')+' · '+({auto:'automatic theme',light:'light theme',dark:'dark theme'}[theme]||'automatic theme'))+
     setRow('about','About and privacy','What is stored and how it’s protected')+'</div>';
   h+='<div class="btns" style="margin-top:28px"><button class="btn danger full" data-act="erase">Erase all data</button></div>';
-  h+='<div class="note" style="text-align:center">Finance '+(NATIVE?'for Android':'web app')+' · version '+(APP_VERSION||1)+'</div>';
+  h+='<div class="note" style="text-align:center">Finance '+(NATIVE?'for Android':DESK?'for Windows':'web app')+' · version '+(APP_VERSION||1)+'</div>';
   return h;}
 function secSettings(pr){var la=pr.lockAfter,h='<div class="card">';
   if(NATIVE){if(!BIO){loadWS();h+='<div class="note" style="margin-top:0">Checking…</div>';}
@@ -1236,11 +1242,11 @@ function secSettings(pr){var la=pr.lockAfter,h='<div class="card">';
   h+='<div class="note">After 5 wrong tries the app makes you wait, twice as long after each further wrong try. '+(NATIVE?'Screenshots and screen recording of the app are blocked, and the recent-apps preview is hidden.':'')+'</div>';
   return h;}
 function dataSettings(){
-  var h='<h2>Sync with your other devices</h2><div class="card"><div class="note" style="margin-top:0">Send an encrypted sync file to yourself (WhatsApp, email, Drive) and open it in Finance on your other phone or PC. It merges: new things on either side are kept and the later edit wins.</div>'+
+  var h=(CL?autoSection():'')+'<h2>'+(CL?'Or send a sync file by hand':'Sync with your other devices')+'</h2><div class="card"><div class="note" style="margin-top:0">Send an encrypted sync file to yourself (WhatsApp, email, Drive) and open it in Finance on your other phone or PC. It merges: new things on either side are kept and the later edit wins.</div>'+
     '<div class="btns">'+(NATIVE?'<button class="btn pri" data-act="syncsend" data-how="share">Share sync file</button><button class="btn" data-act="syncsend" data-how="save">Save to phone</button>':'<button class="btn pri" data-act="syncsend">Send sync file</button>')+'</div>'+
     '<div class="btns"><label class="btn" style="position:relative;overflow:hidden">Open sync file<input type="file" id="syncfile" accept=".json,application/json,text/plain,*/*" style="position:absolute;inset:0;opacity:0;cursor:pointer"></label></div>'+
     (PAY.syncPass?'<div class="note">Sync password saved on this phone · <button class="linkbtn" data-act="forgetpw">Forget it</button></div>':'')+'</div>';
-  h+='<h2>Backup</h2><div class="card"><div class="prow" style="border-top:0"><span class="grow"><span class="t">Last backup file</span><span class="s'+(backupDue()?' neg':'')+'">'+(PAY.lastBackup?esc(agoT(PAY.lastBackup)):'Never')+'</span></span></div>'+
+  h+='<h2>'+(CL?'Or save a backup file by hand':'Backup')+'</h2><div class="card"><div class="prow" style="border-top:0"><span class="grow"><span class="t">Last backup file</span><span class="s'+(backupDue()?' neg':'')+'">'+(PAY.lastBackup?esc(agoT(PAY.lastBackup)):'Never')+'</span></span></div>'+
     '<div class="note">The app also keeps its last 5 saves on this phone. If the phone is lost or the app is deleted, a backup file is the only way back. Restoring replaces everything here.</div>'+
     '<div class="btns">'+(NATIVE?'<button class="btn pri" data-act="backupfile" data-how="save">Save backup file</button><button class="btn" data-act="backupfile" data-how="share">Share</button>':'<button class="btn pri" data-act="backupfile">Save backup file</button>')+'</div>'+
     '<div class="btns"><label class="btn" style="position:relative;overflow:hidden">Restore from a backup file<input type="file" id="restorefile" accept=".json,application/json,text/plain,*/*" style="position:absolute;inset:0;opacity:0;cursor:pointer"></label></div>'+
@@ -1251,7 +1257,7 @@ function generalSettings(){
     '<h2>Currency</h2><div class="card"><label class="f" style="margin-top:0">Shown before amounts</label><input data-f="cur" value="'+esc(S.currency)+'" maxlength="5"></div>';}
 function aboutPage(){
   var n=S.txns.length,i=S.income.length;
-  return '<div class="card about"><p><b>Where your data is.</b> Only on this '+(NATIVE?'phone':'device, in this browser')+'. There is no account and no server, and the app never sends your data anywhere.</p>'+
+  return '<div class="card about"><p><b>Where your data is.</b> On this '+(NATIVE?'phone':DESK?'computer':'device, in this browser')+'. '+(PAY.auto&&PAY.auto.driveOn?'An encrypted copy is also kept in your Google Drive, which Google can’t read. ':'There is no account and no server, and the app sends your data nowhere unless you connect Google Drive. ')+'</p>'+(CL?'<p><b>Automatic backup.</b> The backup file and the Google Drive copy are encrypted with your backup password (AES-256, the password stretched with 600,000 rounds of PBKDF2) before they leave the app. The app can only see the one Drive file it created, nothing else in your Drive.</p>':'')+''+
     '<p><b>How it’s protected.</b> Everything is encrypted with AES-256. The key is locked by your '+(V.kind==='pin'?'PIN':'passphrase')+(NATIVE?' and, if you turn it on, by your fingerprint through the phone’s secure hardware':'')+'. Each save is checked when it’s read back, and a damaged or altered save is refused.</p>'+
     (NATIVE?'<p><b>Detected transactions.</b> Until you open the app they wait in an encrypted queue on the phone. Messages are only read from the apps you choose and from bank SMS. Message text is deleted once you’ve added or ignored a transaction; the 7-day Inbox history keeps only app, name, amount and what you did.</p>'+
       '<p><b>Permissions.</b> SMS (to read bank messages), notification access (only apps you pick), notifications (to alert you), fingerprint, and background running. Android backup of this app is off; use an encrypted backup file instead.</p>':'')+
@@ -1310,7 +1316,7 @@ function payAct(a,el,id){var it;
   case 'syncsend':sendSync(el.dataset.how||'share');return true;
   case 'forgetpw':PAY.syncPass='';persist();render();return true;
   }
-  return false;}
+  return cloudAct(a,el);}
 function addFromText(text,originName){var r=parsePayment(text);
   if(r.amount<0||r.dir==='unknown'){toast(r.amount<0?'No amount found in that text.':'Couldn’t tell if money went out or came in.');return false;}
   var n=addItems([{id:'p'+Date.now().toString(36),src:'paste',origin:'paste',originName:originName,title:'',text:String(text).slice(0,2000),time:Date.now(),amount:r.amount,currency:r.currency,dir:r.dir,merchant:r.merchant}]);
@@ -1338,9 +1344,201 @@ onSaveError=function(e){toast(/quota|full/i.test(String(e&&(e.name+e.message)))?
 pruneHist();
 if(B0.notice)setTimeout(function(){modal={title:'Restored from backup',body:'<div class="s">'+esc(B0.notice)+'</div>'};render();},200);
 
+/* =====================================================================================
+   Automatic backup: an encrypted file in a folder you choose, rewritten after every change,
+   and Google Drive sync between your phone and computer. Both use one key, derived from your
+   backup password (PBKDF2, 600,000 rounds) and kept inside your encrypted data. Only the
+   encrypted file ever leaves the app; Google can't read it.
+   ===================================================================================== */
+var CL=NATIVE?function(m,o){return nat('Cloud',m,o);}:(window.fmDesk&&typeof window.fmDesk.call==='function')?function(m,o){return window.fmDesk.call(m,o||{});}:null;
+var DESK=!NATIVE&&!!CL;
+var CI=null,ciBusy=false,AKEY=null,AUTO_AAD='fm-file-v1|auto',DS=null,SYNCING=false,lastSyncTry=0,autoT=0,autoBusy=false,autoAgain=false,lastTry='';
+function A(){return PAY.auto;}
+function errMsg(e,d){return String((e&&e.message)||d).slice(0,120);}
+function loadCI(){if(!CL||ciBusy)return Promise.resolve();ciBusy=true;
+  return CL('info').then(function(r){CI=r||{};if(CI.drive)DS=CI.drive;},function(){CI={};}).then(function(){ciBusy=false;if(view==='settings'&&!modal)render();});}
+function cloudRender(){if(view==='settings'&&!modal)render();}
+
+/* ---------- the key ---------- */
+function autoKey(){if(AKEY)return Promise.resolve(AKEY);if(!A().k)return Promise.reject(new Error('No backup password'));
+  return subtle.importKey('raw',unb64(A().k),{name:'AES-GCM'},false,['encrypt','decrypt']).then(function(k){AKEY=k;return k;});}
+/* same bytes as kdf()'s AES key, so a backup file also opens with "Restore from a backup file" and the password */
+function deriveRaw(pass,salt,iter){return subtle.importKey('raw',TE.encode(pass),'PBKDF2',false,['deriveBits']).then(function(k){
+  return subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:salt,iterations:iter},k,256);}).then(function(b){return new Uint8Array(b);});}
+/* the previous key is kept so this device can still read its own copies made before a password change */
+function adoptKey(raw,salt,iter){var a=A();if(a.k&&a.salt!==b64(salt)){a.pk=a.k;a.psalt=a.salt;a.piter=a.iter;}a.k=b64(raw);a.salt=b64(salt);a.iter=iter;a.ffp='';a.dfp='';AKEY=null;lastTry='';}
+function passProblem(p){if(p.length<10)return 'Use at least 10 characters.';if(/^\d+$/.test(p)&&p.length<16)return 'Use letters too, not only numbers.';return '';}
+function setBackupPass(then){var a=A(),change=!!a.k;
+  modal={title:change?'Change backup password':'Set a backup password',body:'<div class="note" style="margin-top:0">Your automatic backups are encrypted with this password. You’ll need it on a new phone and on your computer. <b>If you forget it, the backups can’t be opened</b>, so write it down somewhere safe. Don’t reuse your PIN.</div>'+
+    '<input id="bp1" type="password" autocomplete="new-password" placeholder="Backup password (10+ characters)"><input id="bp2" type="password" autocomplete="new-password" placeholder="Same password again" style="margin-top:8px"><div id="pwmsg" class="msg neg"></div>',ok:'Save',fn:function(){
+    var p1=(document.getElementById('bp1')||{}).value||'',p2=(document.getElementById('bp2')||{}).value||'',pr=passProblem(p1)||(p1!==p2?'They don’t match.':'');
+    if(pr){setBackupPass(then);setTimeout(function(){var m=document.getElementById('pwmsg');if(m)m.textContent=pr;},0);return;}
+    toast('Encrypting…');var salt=rnd(16);
+    deriveRaw(p1,salt,ITER).then(function(raw){adoptKey(raw,salt,ITER);persist();
+      if(change)toast('Backup password changed. Type the new one on your other devices when they ask.');
+      if(then)then();else autoRun(true);cloudRender();},function(){toast('Couldn’t set the password.');});}};render();}
+/* opens a backup made elsewhere (other device, or before reinstalling); on success this device uses its key from now on */
+function askFilePass(o,title,note,cb){
+  modal={title:title,body:'<div class="note" style="margin-top:0">'+note+'</div><input id="bpx" type="password" autocomplete="current-password" placeholder="Backup password"><div id="pwmsg" class="msg neg"></div>',ok:'Open',fn:function(){
+    var p=(document.getElementById('bpx')||{}).value||'';if(!p)return;toast('Decrypting…');var salt=unb64(o.salt),raw0;
+    deriveRaw(p,salt,o.iter).then(function(raw){raw0=raw;return subtle.importKey('raw',raw,{name:'AES-GCM'},false,['decrypt']);})
+      .then(function(k){return unseal(k,o,AUTO_AAD);}).then(function(u){var d=JSON.parse(TD.decode(u));adoptKey(raw0,salt,o.iter);persist();cb(d);},
+        function(){askFilePass(o,title,note,cb);setTimeout(function(){var m=document.getElementById('pwmsg');if(m)m.textContent='Wrong password, or the file is damaged.';},0);});}};render();}
+
+/* ---------- the encrypted file ---------- */
+function autoText(){return autoKey().then(function(k){return seal(k,TE.encode(JSON.stringify({fmSync:1,at:Date.now(),data:S})),AUTO_AAD);}).then(function(r){
+  return JSON.stringify({fmEnc:1,kind:'auto',app:'Finance Manager',kdf:'PBKDF2-SHA256',iter:A().iter,salt:A().salt,iv:r.iv,ct:r.ct,at:Date.now()});});}
+function autoParse(txt){var o=null;try{o=JSON.parse(String(txt).trim());}catch(e){}
+  return o&&o.fmEnc===1&&o.kind==='auto'&&typeof o.ct==='string'&&typeof o.iv==='string'&&typeof o.salt==='string'&&o.iter>=100000&&o.iter<=5000000?o:null;}
+/* rejects {code:'pass',o} when the file uses a different password than this device */
+function autoOpen(txt){var o=autoParse(txt);if(!o)return Promise.reject({code:'bad'});
+  var a=A();
+  if(a.pk&&o.salt===a.psalt&&o.iter===a.piter)return subtle.importKey('raw',unb64(a.pk),{name:'AES-GCM'},false,['decrypt']).then(function(k){return unseal(k,o,AUTO_AAD);})
+    .then(function(u){var d=JSON.parse(TD.decode(u));if(d&&typeof d==='object')Object.defineProperty(d,'__old',{value:true});return d;},function(){return Promise.reject({code:'damaged'});});
+  if(!a.k||o.salt!==a.salt||o.iter!==a.iter)return Promise.reject({code:'pass',o:o});
+  return autoKey().then(function(k){return unseal(k,o,AUTO_AAD);}).then(function(u){return JSON.parse(TD.decode(u));},function(){return Promise.reject({code:'damaged'});});}
+
+/* a fingerprint of the data: every record's id and last-change time, plus deletions */
+function fpOf(st){var parts=[];function add(arr,p){(arr||[]).forEach(function(r){parts.push(p+r.id+':'+(r.u||0));});}
+  add(st.friends,'f');add(st.trackers,'t');add(st.txns,'x');add(st.income,'i');parts.sort();
+  var d=st.dead||{};Object.keys(d).sort().forEach(function(k){parts.push('d'+k+':'+d[k]);});parts.push('c'+(st.cfgU||0));
+  var s=parts.join('|'),h1=0x811c9dc5,h2=7;for(var i=0;i<s.length;i++){var c=s.charCodeAt(i);h1=Math.imul(h1^c,16777619)>>>0;h2=(Math.imul(h2,31)+c)>>>0;}
+  return h1.toString(36)+h2.toString(36)+s.length.toString(36);}
+
+/* after every save: rewrite the file and queue the upload (only if the data really changed) */
+function autoTick(){var a=PAY&&PAY.auto;if(!CL||!a||!a.k||(!a.fileOn&&!a.driveOn))return;clearTimeout(autoT);autoT=setTimeout(function(){autoRun(false);},700);}
+function autoRun(force){var a=A();if(!CL||!a.k)return Promise.resolve();
+  if(autoBusy){autoAgain=true;return Promise.resolve();}
+  var fp=fpOf(S),needF=a.fileOn&&(force||fp!==a.ffp),needD=a.driveOn&&(force||fp!==a.dfp);
+  if(!needF&&!needD)return Promise.resolve();
+  if(!force&&fp===lastTry)return Promise.resolve();   /* a failed write is retried on the next change or "Sync now", not in a loop */
+  lastTry=fp;autoBusy=true;
+  return autoText().then(function(txt){var jobs=[];
+    if(needF)jobs.push(CL('writeFile',{text:txt}).then(function(){a.ffp=fp;a.fileAt=Date.now();a.fileErr='';},function(e){a.fileErr=errMsg(e,'Couldn’t write the backup file');}));
+    if(needD)jobs.push(CL('drivePush',{text:txt}).then(function(s){DS=s;a.dfp=fp;a.driveErr='';watchPush(s);},function(e){a.driveErr=e&&e.code==='OFFLINE'?'':errMsg(e,'Couldn’t upload');}));
+    return Promise.all(jobs);}).then(function(){persist();},function(){})
+    .then(function(){autoBusy=false;if(autoAgain){autoAgain=false;autoTick();}cloudRender();});}
+
+/* ---------- Google Drive: pull, merge, push ---------- */
+/* if the other device changed the Drive file since we last looked, the upload waits: merge right away */
+var watchT=0,MERGED=0;
+function watchPush(s){clearTimeout(watchT);if(s&&s.needsMerge){lastSyncTry=0;driveSync(false);return;}
+  if(NATIVE)watchT=setTimeout(function(){CL('driveStatus').then(function(x){DS=x;if(x&&x.needsMerge){lastSyncTry=0;driveSync(false);}else cloudRender();},function(){});},12000);}
+function syncErr(e){var a=A();
+  if(e&&e.code==='OFFLINE'){return;}
+  a.driveErr=e&&e.code==='CONSENT'?'Google access expired. Tap Connect.':e&&e.code==='NOT_SET_UP'?errMsg(e,'Google setup isn’t finished'):e&&e.code==='damaged'?'The file on Drive is damaged or was changed. Your data here is fine; it will be replaced on the next change.':errMsg(e,'Couldn’t sync');
+  if(e&&e.code==='damaged')a.dfp='';persist();}
+function pushNow(){var fp=fpOf(S);return autoText().then(function(txt){return CL('drivePush',{text:txt});}).then(function(s){DS=s;A().dfp=fp;A().syncAt=Date.now();A().driveErr='';persist();if(NATIVE)watchPush(s);});}
+function mergeRemote(d){var data=d&&d.fmSync?d.data:null,st=data?sanitizeState(data):null;if(!st)return Promise.reject({code:'bad'});
+  var old=d.__old,rfp=old?'':fpOf(st),c=mergeIn(data),n=c?c.added+c.updated+c.deleted:0;MERGED+=n;
+  if(n){bump();toast('Updated from Google Drive: '+n+' change'+(n===1?'':'s'));if(!modal&&['add','edit','incform'].indexOf(view)<0){render();}}
+  if(fpOf(S)!==rfp)return pushNow();
+  A().dfp=fpOf(S);A().syncAt=Date.now();A().driveErr='';persist();return Promise.resolve();}
+function driveSync(manual){var a=A();
+  if(!CL||!a.driveOn||SYNCING)return Promise.resolve();
+  if(!manual&&Date.now()-lastSyncTry<20000)return Promise.resolve();
+  if(navigator.onLine===false){if(manual)toast('You’re offline. It syncs when you’re back online.');return Promise.resolve();}
+  SYNCING=true;MERGED=0;lastSyncTry=Date.now();if(manual)cloudRender();
+  var done=function(){SYNCING=false;CL('driveStatus').then(function(s){DS=s;},function(){}).then(cloudRender);};
+  return CL('drivePull').then(function(r){
+    if(!r||!r.exists){if(!a.k){SYNCING=false;setBackupPass(function(){SYNCING=true;pushNow().then(done,function(e){syncErr(e);done();});});return 'asked';}return pushNow();}
+    return autoOpen(r.text).then(mergeRemote,function(e){
+      if(e&&e.code==='pass'){SYNCING=false;
+        askFilePass(e.o,a.k?'New backup password?':'Your backup on Google Drive',a.k?'The file on Google Drive uses a different backup password, probably changed on your other device. Type it, and this device will use it too.':'Type the backup password you set on your other device (or before reinstalling). Its data is combined with what’s here; nothing is deleted.',
+          function(d){SYNCING=true;mergeRemote(d).then(function(){if(a.fileOn)autoRun(true);},syncErr).then(done);});return 'asked';}
+      throw e;});
+  }).then(function(x){if(x!=='asked'){if(manual&&!MERGED)toast('Synced with Google Drive. Already up to date.');done();}},function(e){syncErr(e);if(manual&&!(e&&e.code==='OFFLINE'))toast(A().driveErr||'Couldn’t sync');if(manual&&e&&e.code==='OFFLINE')toast('No internet. It syncs when you’re back online.');done();});}
+function driveConnect(){
+  if(DESK&&CI&&!CI.client){go('set-google');toast('First add your Google client ID');return;}
+  toast('Opening Google…');allowAway();
+  CL('driveConnect').then(function(s){DS=s;A().driveOn=true;A().driveErr='';A().dfp='';persist();toast('Connected'+(s&&s.email?' as '+s.email:''));return driveSync(true);},
+    function(e){if(e&&e.code==='CANCELLED')return;if(e&&e.code==='NOT_SET_UP'){go('set-google');}toast(errMsg(e,'Couldn’t connect to Google'));});}
+function driveOff(){ask('Disconnect Google Drive?','This device stops syncing. The file stays in your Drive (it’s encrypted); delete it there if you want. To fully remove the app’s access, also remove it in your Google account’s security settings.','Disconnect',function(){
+  CL('driveDisconnect').then(function(){var a=A();a.driveOn=false;a.syncAt=0;a.driveErr='';a.dfp='';DS=null;persist();toast('Disconnected');render();});});}
+
+/* ---------- the file in a folder ---------- */
+function ensureKey(then){if(A().k)then();else setBackupPass(then);}
+function pickFolder(){allowAway();
+  CL('pickFolder').then(function(r){
+    var on=function(){var a=A();a.fileOn=true;a.ffp='';a.fileErr='';persist();autoRun(true).then(function(){toast('Backups are saved in '+(r.name||'that folder'));});loadCI();};
+    if(!r||!r.existing){ensureKey(on);return;}
+    var o=autoParse(r.existing);
+    if(!o){toast('A file named “Finance Manager backup.fmb” is there but isn’t a backup. Move it, or choose another folder.');return;}
+    autoOpen(r.existing).then(function(d){mergeIn(d.data);bump();on();},function(e){
+      if(e&&e.code==='pass')askFilePass(o,'Backup found in this folder','There’s already a backup here. Type its backup password to bring its data into the app; nothing here is deleted. This device then uses that password too.',function(d){var c=mergeIn(d.data);bump();var n=c?c.added+c.updated+c.deleted:0;if(n)toast('Brought in '+n+' record'+(n===1?'':'s')+' from the backup');on();});
+      else toast('The backup in that folder is damaged. Move it, or choose another folder.');});
+  },function(e){if(!(e&&e.code==='CANCELLED'))toast(errMsg(e,'Couldn’t use that folder'));});}
+function fileOff(){ask('Stop the backup file?','The file already saved stays where it is. It’s no longer updated.','Stop',function(){CL('forgetFolder').then(function(){A().fileOn=false;A().ffp='';persist();loadCI();render();});});}
+
+/* ---------- settings ---------- */
+function autoSummary(){var a=A();if(!CL)return '';
+  if(a.driveOn)return a.driveErr?'Google Drive: needs attention':'Google Drive'+(a.syncAt?' · synced '+agoT(a.syncAt):'');
+  if(a.fileOn)return a.fileErr?'Backup file: needs attention':'Backup file · updated '+(a.fileAt?agoT(a.fileAt):'—');
+  return '';}
+function autoProblem(){var a=A();return !!(CL&&((a.driveOn&&a.driveErr)||(a.fileOn&&a.fileErr)));}
+function lastSafe(){var a=PAY.auto||{};return Math.max(PAY.lastBackup||0,a.fileOn&&!a.fileErr?a.fileAt||0:0,a.driveOn&&!a.driveErr?a.syncAt||0:0);}
+function autoSection(){var a=A(),ci=CI||{};if(!CI)loadCI();
+  var ds=DS||ci.drive||{},where=NATIVE?'phone':'computer';
+  var fs=!a.fileOn?'Off':a.fileErr?esc(a.fileErr):'Updated '+(a.fileAt?esc(agoT(a.fileAt)):'—')+(ci.folder&&ci.folder.name?' · in '+esc(ci.folder.name):'');
+  var dsTxt=!a.driveOn?'Not connected':a.driveErr?esc(a.driveErr):(ds.email?esc(ds.email)+' · ':'')+(SYNCING?'Syncing…':ds.needsMerge?'Your other device changed it; syncs when you open the app':ds.pending?'Waiting for internet to upload':a.syncAt?'Synced '+esc(agoT(a.syncAt)):'Connected');
+  var h='<h2>Automatic backup</h2><div class="card">'+
+    '<div class="prow" style="border-top:0"><span class="grow"><span class="t">Backup password</span><span class="s'+(a.k?'':' neg')+'">'+(a.k?'Set. You’ll need it on a new '+where+' or your other device':'Not set yet')+'</span></span><button class="btn sm'+(a.k?'':' pri')+'" data-act="bpset">'+(a.k?'Change':'Set')+'</button></div>'+
+    '<div class="prow"><span class="grow"><span class="t">Backup file on this '+where+'</span><span class="s'+(a.fileOn&&a.fileErr?' neg':'')+'">'+fs+'</span></span></div>'+
+    '<div class="btns">'+(a.fileOn?'<button class="btn sm" data-act="afpick">Change folder</button><button class="btn sm" data-act="afoff">Stop</button>':'<button class="btn sm pri" data-act="afpick">Choose folder</button>')+'</div>'+
+    '<div class="prow"><span class="grow"><span class="t">Google Drive</span><span class="s'+(a.driveOn&&a.driveErr?' neg':'')+'">'+dsTxt+'</span></span></div>'+
+    '<div class="btns">'+(a.driveOn?'<button class="btn sm" data-act="dsync"'+(SYNCING?' disabled':'')+'>Sync now</button><button class="btn sm" data-act="doff">Disconnect</button>':'<button class="btn sm pri" data-act="don">Connect</button><button class="btn sm" data-act="go" data-h="set-google">Set up Google first</button>')+'</div></div>'+
+    '<div class="note">The file is updated after every change. It’s encrypted with your backup password before it’s written, so it’s safe to keep anywhere; Google only receives the encrypted file. Your '+(NATIVE?'computer':'phone')+' opens the same Drive file and both stay in step: new things on either side are kept and the later edit wins.</div>';
+  return h;}
+var GURL={create:'https://console.cloud.google.com/projectcreate',api:'https://console.cloud.google.com/apis/library/drive.googleapis.com',
+  brand:'https://console.cloud.google.com/auth/overview',audience:'https://console.cloud.google.com/auth/audience',clients:'https://console.cloud.google.com/auth/clients/create',
+  perms:'https://myaccount.google.com/connections'};
+function gStep(n,title,body,btn){return '<div class="gstep"><div class="gn">'+n+'</div><div class="grow"><div class="t">'+title+'</div><div class="s">'+body+'</div>'+(btn?'<div class="btns">'+btn+'</div>':'')+'</div></div>';}
+function gOpen(k,label){return '<button class="btn sm" data-act="gopen" data-u="'+k+'">'+label+' ↗</button>';}
+function gCopy(label,val){return '<div class="gcopy"><span class="s">'+label+'</span><code>'+esc(val||'…')+'</code><button class="btn sm" data-act="gcopy" data-v="'+esc(val||'')+'">Copy</button></div>';}
+function googleGuide(){var ci=CI||{};if(!CI)loadCI();
+  var h='<button class="back" data-act="go" data-h="set-data">‹ Sync and backup</button><div class="title"><h3>Set up Google Drive</h3></div>'+
+    '<div class="note" style="margin-top:0">Google needs to know this app before it can use your Drive. You do this once, for free, in about 10 minutes, in your own Google account. Nobody else gets access. Each button opens the right Google page'+(NATIVE?' in your browser':'')+'. Doing it on a computer is easier, and you only do steps 1–4 once for both devices.</div><div class="card">'+
+    gStep(1,'Create a project','Sign in with the Google account whose Drive you want to use. Project name: <b>Finance</b>. Tap <b>Create</b>.',gOpen('create','Create project'))+
+    gStep(2,'Turn on the Google Drive API','Make sure <b>Finance</b> is selected at the top, then tap <b>Enable</b>.',gOpen('api','Drive API'))+
+    gStep(3,'Set up the sign-in screen','Tap <b>Get started</b>. App name: <b>Finance</b>, support email: yours. Audience: <b>External</b>. Contact email: yours. Agree and tap <b>Create</b>.',gOpen('brand','Sign-in screen'))+
+    gStep(4,'Publish it','Under <b>Publishing status</b> tap <b>Publish app</b>, then <b>Confirm</b>. Otherwise Google disconnects you every 7 days. The app only asks for access to the one file it creates, so Google doesn’t need to review it.',gOpen('audience','Audience'));
+  if(NATIVE)h+=gStep(5,'Register this phone app','Application type: <b>Android</b>. Name: <b>Finance phone</b>. Copy these two in exactly, then tap <b>Create</b>. There’s nothing to copy back.'+
+      gCopy('Package name',ci.pkg)+gCopy('SHA-1 certificate fingerprint',ci.sha1),gOpen('clients','Create client'));
+  else h+=gStep(5,'Register this computer app','Application type: <b>Desktop app</b>. Name: <b>Finance computer</b>. Tap <b>Create</b>, then copy the <b>Client ID</b> and <b>Client secret</b> into the boxes below.'+
+      '<input id="gcid" placeholder="Client ID (ends in .apps.googleusercontent.com)" autocomplete="off" spellcheck="false" style="margin-top:10px" value="'+esc(ci.clientId||'')+'">'+
+      '<input id="gcsec" type="password" placeholder="'+(ci.client?'Client secret (saved)':'Client secret')+'" autocomplete="off" spellcheck="false" style="margin-top:8px">'+
+      (ci.client?'<div class="s" style="margin-top:6px">Saved on this computer (encrypted by Windows).</div>':''),gOpen('clients','Create client')+'<button class="btn sm pri" data-act="gsave">Save</button>');
+  h+=gStep(6,'Connect','Tap Connect and choose the same Google account. If Google says the app “isn’t verified”, check the steps above; with step 4 done it shouldn’t.','<button class="btn pri" data-act="don">Connect Google Drive</button>')+'</div>'+
+    '<div class="note">Using both the phone and the computer? Do steps 1–4 once, then step 5 on each (an Android client for the phone and a Desktop client for the computer, in the same project). Set the <b>same backup password</b> on both. You can remove the app’s access any time in your <button class="linkbtn" data-act="gopen" data-u="perms">Google account</button>.</div>';
+  return h;}
+function cloudAct(a,el){
+  switch(a){
+  case 'bpset':setBackupPass(null);return true;
+  case 'afpick':pickFolder();return true;
+  case 'afoff':fileOff();return true;
+  case 'don':driveConnect();return true;
+  case 'doff':driveOff();return true;
+  case 'dsync':if(A().fileOn)autoRun(true);driveSync(true);return true;
+  case 'gopen':var u=GURL[el.dataset.u];if(u){allowAway();CL('openUrl',{url:u}).catch(function(){toast('Couldn’t open the browser.');});}return true;
+  case 'gcopy':copy(el.dataset.v||'','Copied');return true;
+  case 'gsave':var id=((document.getElementById('gcid')||{}).value||'').trim(),sec=((document.getElementById('gcsec')||{}).value||'').trim();
+    if(!/^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(id)){toast('That doesn’t look like a Client ID.');return true;}
+    if(!sec&&!(CI&&CI.client)){toast('Paste the client secret too.');return true;}
+    CL('setClient',{id:id,secret:sec}).then(function(){toast('Saved. Now tap Connect.');CI=null;loadCI();},function(e){toast(errMsg(e,'Couldn’t save'));});return true;
+  }
+  return false;}
+
+/* sync when the app opens, comes back, gets internet, and every few minutes while it's open */
+if(CL){
+  setTimeout(function(){loadCI();autoRun(false);driveSync(false);},1200);
+  document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'&&!LOCKING)setTimeout(function(){driveSync(false);},800);});
+  window.addEventListener('online',function(){driveSync(false);});
+  setInterval(function(){if(document.visibilityState==='visible')driveSync(false);},5*60000);
+}
+
 enter();render();
 /* ---------- automatic app updates ---------- */
-var APP_VERSION=4,updReady=false,swReg=null;
+var APP_VERSION=5,updReady=false,swReg=null;
 function busy(){return view==='add'||view==='edit'||view==='incform'||!!modal||!!payForm;}
 var updTarget=0;
 function applyUpdate(target){updTarget=target||updTarget;
@@ -1351,13 +1549,13 @@ function applyUpdate(target){updTarget=target||updTarget;
   location.reload();}
 var lastCheck=0;
 function checkUpdate(force){
-  if(NATIVE||location.protocol==='file:'||(navigator.onLine===false))return;
+  if(NATIVE||window.fmDesk||location.protocol==='file:'||(navigator.onLine===false))return;
   var now=Date.now();if(!force&&now-lastCheck<60000)return;lastCheck=now;
   if(swReg)swReg.update().catch(function(){});
   fetch('version.json?t='+now,{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(v){
     if(v&&Number(v.version)>APP_VERSION)applyUpdate(Number(v.version));}).catch(function(){});
 }
-if(!NATIVE&&'serviceWorker' in navigator&&location.protocol!=='file:'){
+if(!NATIVE&&!window.fmDesk&&'serviceWorker' in navigator&&location.protocol!=='file:'){
   navigator.serviceWorker.register('sw.js').then(function(r){swReg=r;}).catch(function(){});
 }
 window.addEventListener('online',function(){checkUpdate(true);});

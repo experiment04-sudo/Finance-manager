@@ -65,4 +65,6 @@ jobs:
         working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$TAG" "$APK" --title "Finance $TAG" --notes "Install Finance-$TAG.apk on your Android phone. It updates the app in place; your data stays."
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Finance $TAG" --notes "Phone: install Finance-$TAG.apk (updates in place; your data stays). Windows: Finance-Setup .exe (or the portable .exe)."
+          gh release upload "$TAG" "$APK" --clobber

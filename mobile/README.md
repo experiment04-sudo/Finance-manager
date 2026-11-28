@@ -42,6 +42,29 @@ The **Money** tab has **Spending** (your share of expenses, as before) and **Inc
 - **Money in** ("Ali sent you PKR 500", credits, refunds) is suggested too, as income or a friend paying you back. Turn off *Money received* to skip it; it then appears under *Not added automatically*.
 - The same payment arriving by SMS **and** from the bank app is marked *maybe a repeat*. One that matches an expense you already added on the same day is marked *maybe already added*.
 
+## Automatic backup and Google Drive (phone and computer)
+
+**Settings → Sync and backup → Automatic backup.**
+
+1. **Backup password.** Set it once. It must be at least 10 characters and not your PIN. Everything below is encrypted with it before it leaves the app. You need it on a new phone and on your computer, so write it down. If you forget it, the backups can't be opened.
+2. **Backup file on this phone.** Tap **Choose folder** and pick a folder, for example *Documents*. The app then rewrites `Finance Manager backup.fmb` there after every change. It's encrypted, so it's safe in any folder. After reinstalling the app or on a new phone, choose the same folder again (copy the file over first if it's a new phone). The app finds the backup, asks for its password and brings everything back.
+3. **Google Drive.** Tap **Connect**. Uploads happen as soon as there's internet, even if the app is closed. Your Windows app opens the same file, and the two stay in step: new things on either side are kept, the later edit wins, and deletions carry over. If both devices changed something, the app merges before it uploads, so nothing is overwritten.
+
+### One-time Google setup (about 10 minutes, free)
+Google has to know the app before it can use your Drive, and only you can register it, in your own Google account. In the app, **Set up Google first** walks you through it, with a button that opens each Google page:
+
+1. **Create a project** named *Finance* (console.cloud.google.com/projectcreate).
+2. **Enable the Google Drive API** for it.
+3. **Google Auth Platform → Get started**: app name *Finance*, your email, Audience *External*.
+4. **Audience → Publish app → Confirm.** Without this, Google disconnects you every 7 days. The app only asks for `drive.file` (only files it created itself), so Google doesn't need to review it.
+5. **Clients → Create client**:
+   - Phone: type **Android**, package `com.financemanager.mobile`, and this SHA-1 (the app shows it with a Copy button): `B2:84:96:63:A6:C4:52:51:21:96:F2:C2:A6:55:50:26:77:55:DF:9F`
+   - Computer: type **Desktop app**. Paste the Client ID and Client secret into the Windows app's setup page.
+
+Then tap **Connect** and pick your Google account.
+
+**What Google sees:** one file named *Finance Manager sync.fmb* of random-looking bytes, plus its size and when it changed. Google can't read your data, and the app can't see anything else in your Drive. You can remove its access any time at myaccount.google.com → Security → Third-party connections.
+
 ## iPhone: install
 
 1. In **Safari**, open the web app's link: `https://<your-github-username>.github.io/finance-manager/mobile/www/` (see *Hosting* below).
@@ -59,7 +82,8 @@ The **Money** tab has **Spending** (your share of expenses, as before) and **Inc
 - **Tamper and glitch protection.** Every save is encrypted, written, read back and checked. The app keeps the previous save, plus up to 5 older encrypted copies at least 20 minutes apart. If a save is damaged or altered, even by one character, the encryption check fails, the app refuses to use it, and it falls back to the newest good backup and tells you. Files you import are checked record by record, and anything malformed is dropped.
 - **Wrong PINs:** after 5 wrong tries the app makes you wait, twice as long each time (up to an hour).
 - **Auto-lock** after 1 minute in the background (adjustable). The screen is hidden from screenshots, screen recording and the recent-apps preview.
-- **Nothing goes online.** There is no server. The app's security policy (CSP) only lets it load its own files, and it never sends anything out. Android cloud backup is switched off for this app. Your safety net is the **encrypted backup file** (Settings → Backup).
+- **Nothing goes online unless you connect Google Drive.** There is no server of ours. The app's security policy (CSP) only lets the app page load its own files. With Drive connected, only the file already encrypted with your backup password is uploaded, by the app's native side, and only to Google's Drive API. Android's own cloud backup stays off for this app.
+- **Backup password vs PIN.** Backups are protected by a separate, longer password, because a file sitting in Drive or a folder can be copied and guessed at offline. A 6-digit PIN would fall in hours; a 10+ character password wouldn't. The key made from it is kept inside your encrypted data, so you only type it once per device.
 - **Detected payments** waiting for you are kept encrypted too, with a hardware-held key, until the app moves them into your encrypted data.
 - Lock-screen notifications only say *"Payment detected"*. Amounts and names show once the phone is unlocked.
 - **If you forget your PIN, the data can't be recovered.** That's the price of real encryption. Keep an encrypted backup file and remember its password.

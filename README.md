@@ -1,6 +1,6 @@
 # Finance Manager
 
-> **📱 Phone version:** see [mobile/README.md](mobile/README.md). It has an Android app that detects payments from your bank SMS and app notifications, an iPhone web app, encrypted on-device storage, and fingerprint/PIN lock.
+> **Phone and computer versions:** see [mobile/README.md](mobile/README.md) for the Android app (detects payments from bank SMS and app notifications), the iPhone web app, encrypted storage, automatic backup and Google Drive sync. See [desktop/README.md](desktop/README.md) for the Windows app, which syncs with the phone through Drive.
 
 Offline expense-splitting app (installable web app). Live at https://wildcard-001.github.io/Finance-Manager/
 
