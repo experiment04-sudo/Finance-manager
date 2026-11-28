@@ -48,7 +48,13 @@ The **Money** tab has **Spending** (your share of expenses, as before) and **Inc
 
 - **Phone, first time:** tap **Make a new file**. In Android's file screen, tap ☰ (or the folder name), choose **Drive**, pick a folder and tap **Save**. The Google Drive app has to be installed and signed in; it uploads the file. After every change the app updates `Finance.xlsx`.
 - **Computer:** install *Google Drive for desktop* (your Drive appears as the G: drive). In the Finance Windows app choose **Use an existing file** and pick `G:\My Drive\…\Finance.xlsx`.
-- **What's in it:** Summary (this month's income, spending, what's left, who owes what), Expenses, Income, Paid back, Trackers and Friends. Open it in Excel or Google Sheets any time.
+- **What's in it** (open it in Excel or Google Sheets any time):
+  - **Summary:** this month's income, spending and what's left; owed to you / you owe; each friend's balance.
+  - **Expenses:** every expense with date, tracker, description, category, amount, who paid, how it was split, your share, **a share column for each friend**, **a "settled on" date for each friend**, and when it was entered.
+  - **Income** and **Paid back** (payments between you and friends, with notes).
+  - **Friends:** each friend in each tracker: what they paid for the group, their share, what they paid you back, what you paid them, the balance, plus an all-trackers total.
+  - **One sheet per friend:** every transaction with them, oldest first, its effect on the balance and the running balance.
+  - **Trackers:** totals per tracker.
 - **How both devices stay in step:** before writing, the app reads the file and merges in anything the other device added. New things on both sides are kept, the later edit wins, and deletions carry over. A hidden sheet named `_sync` holds the exact records. Don't edit it; if it's damaged, the app refuses to use the file rather than overwrite it.
 - **Edits you make in Excel aren't read back.** The file is for viewing, printing and sharing. Make changes in the app.
 - **Not encrypted:** anyone who can open your Google Drive can read the file. Turn on 2-step verification for your Google account. The data inside the app stays encrypted with your PIN.

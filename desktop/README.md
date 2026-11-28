@@ -5,7 +5,7 @@ Payment detection is phone-only. On the computer you add things yourself, review
 
 ## Get it
 - **Microsoft Store** (once published; see below).
-- **GitHub:** Actions → *Windows app* → *Run workflow* builds `Finance-Setup-1.5.0.exe` (installer) and `Finance-1.5.0-portable.exe`. Download them from the finished run's *Artifacts*, or from the release when you push a tag like `v1.5`. Outside the Store the app isn't code-signed, so Windows shows *"Windows protected your PC"* the first time: **More info → Run anyway**.
+- **GitHub:** Actions → *Windows app* → *Run workflow* builds `Finance-Setup-1.6.0.exe` (installer) and `Finance-1.6.0-portable.exe`. Download them from the finished run's *Artifacts*, or from the release when you push a tag like `v1.5`. Outside the Store the app isn't code-signed, so Windows shows *"Windows protected your PC"* the first time: **More info → Run anyway**.
 
 ## Connect it to your phone
 1. Install **Google Drive for desktop** and sign in with the same Google account as on your phone. Your Drive appears as the **G:** drive.
@@ -22,7 +22,7 @@ If the file is open in Excel, Windows locks it. The app waits and tries again ev
    - `MSSTORE_IDENTITY_NAME` = *Package/Identity/Name*
    - `MSSTORE_PUBLISHER` = *Package/Identity/Publisher* (starts with `CN=`)
    - `MSSTORE_PUBLISHER_NAME` = *Package/Properties/PublisherDisplayName*
-4. Run **Actions → Windows app → Run workflow**. Download `Finance-1.5.0.appx` from the run's Artifacts.
+4. Run **Actions → Windows app → Run workflow**. Download `Finance-1.6.0.appx` from the run's Artifacts.
 5. In Partner Center create a **submission**:
    - *Packages:* upload the .appx. The Store signs it, so you don't need a certificate.
    - *Properties:* category Finance. Privacy policy URL: `https://github.com/experiment04-sudo/Finance-manager/blob/main/PRIVACY.md` (the policy needs to be on the branch the URL points to, so merge first).

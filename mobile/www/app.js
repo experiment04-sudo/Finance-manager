@@ -221,7 +221,7 @@ function xlParse(X,u8){var wb;try{wb=X.read(u8,{type:'array'});}catch(e){return 
     if(k.indexOf('dead:')===0){d.dead[k.slice(5)]=u;return;}
     var arr={f:d.friends,t:d.trackers,x:d.txns,i:d.income}[k.charAt(0)];if(!arr||k.charAt(1)!=='_')return;
     try{o=JSON.parse(j);}catch(e){return;}if(!o||typeof o!=='object')return;o.id=k.slice(2);o.u=u;arr.push(o);});
-  return sanitizeState(d);}
+  var st=sanitizeState(d);if(st)Object.defineProperty(st,'fmt',{value:Number(rows[0][1])||1});return st;}
 var RESTORE=null;
 
 /* ---------- lock screen ---------- */
@@ -1399,35 +1399,75 @@ function fpOf(st){var parts=[];function add(arr,p){(arr||[]).forEach(function(r)
   return h1.toString(36)+h2.toString(36)+s.length.toString(36);}
 
 /* ---------- building the workbook ---------- */
+var XLFMT=2;  /* layout of the sheets; a file in an older layout is rewritten */
 function incCatLabel(c){var o=INCATS.filter(function(x){return x[0]===c;})[0];return o?o[1]:'Other';}
 function xlBuild(X){
   var M=function(c){return Math.round(c)/100;},D=function(s){return new Date(s+'T12:00:00');},cur=S.currency||'';
+  /* when it was entered, as plain text in this device's time (Excel has no time zones) */
+  var T=function(ms){if(!ms)return '';var d=new Date(ms),z=function(n){return String(n).padStart(2,'0');};return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+' '+z(d.getHours())+':'+z(d.getMinutes());};
   var byDate=function(a,b){return a.date<b.date?1:a.date>b.date?-1:(b.ts||0)-(a.ts||0);};
+  var oldest=function(a,b){return -byDate(a,b);};
   var exp=S.txns.filter(function(t){return t.type==='expense';}).sort(byDate),pays=S.txns.filter(function(t){return t.type==='payment';}).sort(byDate),inc=S.income.slice().sort(byDate);
   var tn=function(id){var t=tracker(id);return t?t.name:'';};
-  var e=[['Date','Tracker','Description','Category','Amount','Paid by','Your share','Split with']];
-  exp.forEach(function(t){var sh=shares(t),who=Object.keys(t.split.parts).filter(function(k){return k!=='me';}).map(nameOf).join(', ');
-    e.push([D(t.date),tn(t.tracker),t.desc||'Expense',catName(t.cat),M(t.amount),nameOf(t.payer),M(sh.me||0),who||'Just you']);});
-  var p=[['Date','Tracker','Friend','What','Amount']];
-  pays.forEach(function(t){p.push([D(t.date),tn(t.tracker),nameOf(t.friend),t.dir==='in'?'Paid you back':'You paid them',M(t.amount)]);});
-  var ic=[['Date','From / description','Type','Amount']];
-  inc.forEach(function(x){ic.push([D(x.date),x.desc||'Income',incCatLabel(x.cat),M(x.amount)]);});
+  var fr=S.friends.slice().sort(function(a,b){return a.name.localeCompare(b.name);});
+  var settledOn=function(t,fid){var v=t.settled&&t.settled[fid];return !v?'':typeof v==='string'&&RDATE.test(v)?D(v):'Yes';};
+  var splitName={equal:'Equally',amounts:'By amounts',shares:'By shares'};
+  /* every expense, with each person's share in its own column */
+  var inExp=fr.filter(function(f){return exp.some(function(t){return involves(t,f.id);});});
+  var eh=['Date','Tracker','Description','Category','Amount','Paid by','Split','Your share'];
+  inExp.forEach(function(f){eh.push(f.name+' share');});inExp.forEach(function(f){eh.push(f.name+' settled on');});eh.push('Added');
+  var e=[eh];
+  exp.forEach(function(t){var sh=shares(t),row=[D(t.date),tn(t.tracker),t.desc||'Expense',catName(t.cat),M(t.amount),nameOf(t.payer),Object.keys(t.split.parts).join()==='me'?'Just you':splitName[t.split.mode]||'',M(sh.me||0)];
+    inExp.forEach(function(f){row.push(f.id in t.split.parts?M(sh[f.id]||0):'');});
+    inExp.forEach(function(f){row.push(rawEffect(t,f.id)?settledOn(t,f.id):'');});
+    row.push(T(t.ts));e.push(row);});
+  var p=[['Date','Tracker','Friend','What','Amount','Note','Added']];
+  pays.forEach(function(t){p.push([D(t.date),tn(t.tracker),nameOf(t.friend),t.dir==='in'?'Paid you back':'You paid them',M(t.amount),t.note||'',T(t.ts)]);});
+  var ic=[['Date','From / description','Type','Amount','Added']];
+  inc.forEach(function(x){ic.push([D(x.date),x.desc||'Income',incCatLabel(x.cat),M(x.amount),T(x.ts)]);});
+  /* each friend, tracker by tracker: what they paid, their share, payments, and the balance (+ = they owe you) */
+  var fh=[['Friend','Tracker','Paid for the group','Their share','Paid you back','You paid them','Balance','Status']],status=function(b){return b>0?'Owes you':b<0?'You owe':'Settled';};
+  var fTot={};
+  fr.forEach(function(f){var tot=0,any=false;
+    S.trackers.forEach(function(tr){var tx=txIn(tr.id).filter(function(t){return involves(t,f.id);});if(!tx.length)return;any=true;
+      var paid=0,share=0,pin=0,pout=0;
+      tx.forEach(function(t){if(t.type==='payment'){if(t.dir==='in')pin+=t.amount;else pout+=t.amount;return;}
+        if(t.payer===f.id)paid+=t.amount;share+=shares(t)[f.id]||0;
+        if(t.settled&&t.settled[f.id]){var re=rawEffect(t,f.id);if(re>0)pin+=re;else pout-=re;}});
+      var bal=balances(tr.id)[f.id]||0;tot+=bal;
+      fh.push([f.name,tr.name+(tr.archived?' (archived)':''),M(paid),M(share),M(pin),M(pout),M(bal),status(bal)]);});
+    fTot[f.id]=tot;
+    fh.push([f.name,any?'All trackers':'(nothing yet)','','','','',M(tot),status(tot)]);fh.push([]);});
   /* this month, from the same calculations the app shows */
   var mon=today().slice(0,7),spent=myRows(mon).reduce(function(a,x){return a+x.mine;},0),got=incRows(mon).reduce(function(a,x){return a+x.amount;},0);
   var owed=0,owe=0;S.trackers.forEach(function(t){var x=totals(t.id);owed+=x.owed;owe+=x.owe;});
-  var sm=[['Finance'],['Updated',new Date()],['Currency',cur],[],['This month',''],['Income',M(got)],['Spent (your share)',M(spent)],['Left over',M(got-spent)],[],['All trackers',''],['Owed to you',M(owed)],['You owe',M(owe)],[],
-    ['This file is written by the Finance app on your phone and computer. Changes you make here are not read back: make them in the app.']];
-  var tr=[['Tracker','Expenses','Total spent','Owed to you','You owe','Archived']];
-  S.trackers.forEach(function(t){var x=exp.filter(function(y){return y.tracker===t.id;}),tt=totals(t.id);tr.push([t.name,x.length,M(x.reduce(function(a,y){return a+y.amount;},0)),M(tt.owed),M(tt.owe),t.archived?'Yes':'']);});
-  var fr=[['Friend']];S.friends.forEach(function(f){fr.push([f.name]);});
-  var sy=[['fm-sync',1,'Finance app data. Don’t edit this sheet.']];
+  var sm=[['Finance'],['Updated',new Date()],['Currency',cur],[],['This month',''],['Income',M(got)],['Spent (your share)',M(spent)],['Left over',M(got-spent)],[],['All trackers',''],['Owed to you',M(owed)],['You owe',M(owe)],[],['Friend','Balance','']];
+  fr.forEach(function(f){var b=fTot[f.id]||0;sm.push([f.name,M(b),status(b)]);});
+  sm.push([],['Totals',''],['Expenses',exp.length],['Income records',inc.length],['Payments back',pays.length],[],
+    ['This file is written by the Finance app on your phone and computer. Changes you make here are not read back: make them in the app.']);
+  var tr=[['Tracker','Expenses','Total spent','Owed to you','You owe','Archived','Created']];
+  S.trackers.forEach(function(t){var x=exp.filter(function(y){return y.tracker===t.id;}),tt=totals(t.id);tr.push([t.name,x.length,M(x.reduce(function(a,y){return a+y.amount;},0)),M(tt.owed),M(tt.owe),t.archived?'Yes':'',T(t.ts)]);});
+  var sy=[['fm-sync',XLFMT,'Finance app data. Don’t edit this sheet.']];
   S.friends.forEach(function(r){sy.push(['f_'+r.id,r.u||0,bare(r)]);});S.trackers.forEach(function(r){sy.push(['t_'+r.id,r.u||0,bare(r)]);});
   S.txns.forEach(function(r){sy.push(['x_'+r.id,r.u||0,bare(r)]);});S.income.forEach(function(r){sy.push(['i_'+r.id,r.u||0,bare(r)]);});
   Object.keys(S.dead||{}).forEach(function(k){sy.push(['dead:'+k,S.dead[k],'']);});sy.push(['cfg',S.cfgU||0,JSON.stringify({currency:S.currency})]);
-  var wb=X.utils.book_new(),money=function(ws,cols){for(var k in ws){if(k[0]==='!')continue;var c=ws[k];if(c.t==='n'&&cols.indexOf(k.replace(/[0-9]/g,''))>=0)c.z='#,##0.00';if(c.t==='d')c.z='dd mmm yyyy';}return ws;};
+  var wb=X.utils.book_new(),colL=function(i){var s='';i++;while(i){var m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=Math.floor((i-1)/26);}return s;};
+  var money=function(ws,cols){for(var k in ws){if(k[0]==='!')continue;var c=ws[k],col=k.replace(/[0-9]/g,'');if(c.t==='n'&&cols.indexOf(col)>=0)c.z='#,##0.00';if(c.t==='d')c.z='dd mmm yyyy';}return ws;};
   var add=function(a,name,w,cols){var ws=X.utils.aoa_to_sheet(a,{cellDates:true});ws['!cols']=w.map(function(x){return{wch:x};});X.utils.book_append_sheet(wb,money(ws,cols||[]),name);};
-  add(sm,'Summary',[22,16],['B']);add(e,'Expenses',[12,16,28,14,12,12,12,24],['E','G']);add(ic,'Income',[12,28,12,12],['D']);
-  add(p,'Paid back',[12,16,18,16,12],['E']);add(tr,'Trackers',[22,10,14,14,12,10],['C','D','E']);add(fr,'Friends',[22]);
+  var eCols=['E','H'];for(var i=0;i<inExp.length;i++)eCols.push(colL(8+i));
+  add(sm,'Summary',[24,16,12],['B']);
+  add(e,'Expenses',[12,16,28,14,12,12,11,12].concat(inExp.map(function(){return 13;}),inExp.map(function(){return 15;}),[17]),eCols);
+  add(ic,'Income',[12,28,12,12,17],['D']);add(p,'Paid back',[12,16,18,16,12,24,17],['E']);
+  add(fh,'Friends',[20,20,16,13,14,14,12,10],['C','D','E','F','G']);add(tr,'Trackers',[22,10,14,14,12,10,17],['C','D','E']);
+  /* one sheet per friend: everything with them, oldest first, and the running balance */
+  var used={},sheetName=function(n){var b=String(n).replace(/[:\\\/?*\[\]]/g,' ').trim().slice(0,28)||'Friend',x=b,k=2;
+    while(used[x.toLowerCase()]||['summary','expenses','income','paid back','friends','trackers','_sync'].indexOf(x.toLowerCase())>=0)x=b.slice(0,26)+' '+(k++);used[x.toLowerCase()]=1;return x;};
+  fr.forEach(function(f){var run=0,rows=[['Date','Tracker','What','Total amount','Paid by','Their share','Effect on balance','Settled on','Balance after']];
+    S.txns.filter(function(t){return involves(t,f.id);}).sort(oldest).forEach(function(t){var ef=effect(t,f.id);run+=ef;
+      if(t.type==='payment')rows.push([D(t.date),tn(t.tracker),(t.dir==='in'?'Paid you back':'You paid them')+(t.note?': '+t.note:''),M(t.amount),t.dir==='in'?f.name:'You','',M(ef),'',M(run)]);
+      else rows.push([D(t.date),tn(t.tracker),t.desc||'Expense',M(t.amount),nameOf(t.payer),f.id in t.split.parts?M(shares(t)[f.id]||0):'',M(ef),settledOn(t,f.id),M(run)]);});
+    rows.push([],['Balance','','','','','','',status(run),M(run)],['(positive = '+f.name+' owes you, negative = you owe '+f.name+')']);
+    add(rows,sheetName(f.name),[12,16,28,13,12,12,16,14,14],['D','F','G','I']);});
   var sws=X.utils.aoa_to_sheet(sy);sws['!cols']=[{wch:14},{wch:15},{wch:60}];X.utils.book_append_sheet(wb,sws,'_sync');
   wb.Workbook={Sheets:wb.SheetNames.map(function(n){return{Hidden:n==='_sync'?2:0};})};
   return new Uint8Array(X.write(wb,{bookType:'xlsx',type:'array',compression:true}));}
@@ -1449,7 +1489,7 @@ function xlSync(manual){var a=A();
       if(n){bump();toast('Updated from your Excel file: '+n+' change'+(n===1?'':'s'));if(!modal&&['add','edit','incform'].indexOf(view)<0)render();}}
     a.readAt=Date.now();
     var fp=fpOf(S);
-    if(remote&&fp===rfp){a.ffp=fp;a.fileErr='';return;}
+    if(remote&&fp===rfp&&remote.fmt>=XLFMT){a.ffp=fp;a.fileErr='';return;}   /* older layout: rewrite it in the new one */
     return CL('writeFile',{b64:b64(xlBuild(X0))}).then(function(){a.ffp=fp;a.fileAt=Date.now();a.fileErr='';});
   }).then(function(){if(manual)toast(MERGED?'Synced':'Synced. Already up to date.');},function(e){
     a.fileErr=errMsg(e,'Couldn’t update the Excel file');
@@ -1507,7 +1547,7 @@ if(CL){
 
 enter();render();
 /* ---------- automatic app updates ---------- */
-var APP_VERSION=6,updReady=false,swReg=null;
+var APP_VERSION=7,updReady=false,swReg=null;
 function busy(){return view==='add'||view==='edit'||view==='incform'||!!modal||!!payForm;}
 var updTarget=0;
 function applyUpdate(target){updTarget=target||updTarget;
