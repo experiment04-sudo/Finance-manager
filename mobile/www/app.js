@@ -877,11 +877,12 @@ root.addEventListener('keydown',function(e){if(e.key!=='Enter')return;
    ===================================================================================== */
 function localDate(ms){var d=new Date(ms||Date.now());return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
 function sigOf(it){return (it.origin||'')+'|'+String(it.text||'').replace(/\s+/g,' ').trim().toLowerCase().slice(0,400);}
-/* adds detected payments, skipping ones already seen (e.g. a history scan finding SMS that already came in live) */
+/* adds detected payments, skipping the very same message seen within 2 minutes (e.g. a history scan finding an SMS that
+   already came in live). Identical messages further apart are real separate payments, e.g. the same amount to the same person. */
 function addItems(list){var added=0;
   (list||[]).forEach(function(x){var it=sanitizeItem(x);if(!it)return;
     var sig=sigOf(it),times=PAY.seen[sig]||[];
-    if(times.some(function(t){return Math.abs(t-it.time)<15*60000;}))return;
+    if(times.some(function(t){return Math.abs(t-it.time)<2*60000;}))return;
     if(PAY.queue.some(function(q){return q.id===it.id;}))it.id=it.id+uid().slice(0,3);
     if(!it.dupOf){var d=PAY.queue.filter(function(q){return q.amount===it.amount&&q.src!==it.src&&Math.abs(q.time-it.time)<10*60000;})[0];if(d)it.dupOf=d.id;}
     times.push(it.time);PAY.seen[sig]=times.slice(-20);PAY.queue.push(it);added++;});
@@ -896,7 +897,7 @@ function pullPending(){if(!NATIVE)return Promise.resolve(0);
   return nat('PayWatch','takePending').then(function(r){var n=addItems(r&&r.items),k=addSkipped(r&&r.skipped);if(n||k){refreshAfterPay();}return n;},function(){return 0;});}
 /* messages from watched apps that weren't turned into suggestions, with the reason: shown so nothing is silently lost */
 function addSkipped(list){var n=0;(list||[]).forEach(function(x){var it=sanitizeSkipped(x);if(!it)return;
-  if(PAY.skipped.some(function(q){return q.text===it.text&&q.title===it.title&&q.origin===it.origin;}))return;
+  if(PAY.skipped.some(function(q){return q.text===it.text&&q.title===it.title&&q.origin===it.origin&&Math.abs(q.time-it.time)<2*60000;}))return;
   if(PAY.skipped.some(function(q){return q.id===it.id;}))it.id=it.id+uid().slice(0,3);
   PAY.skipped.push(it);n++;});
   if(n){PAY.skipped.sort(function(a,b){return a.time-b.time;});PAY.skipped=PAY.skipped.slice(-60);persist();}return n;}
@@ -986,12 +987,19 @@ function detectSettings(){
   h+='<div class="prow"><span class="grow"><span class="t">App notifications</span><span class="s">'+(WS.listener?(WS.apps.length?'Watching '+WS.apps.length+' app'+(WS.apps.length===1?'':'s'):'On, but no apps picked yet'):'Read payment alerts from apps you pick')+'</span></span>'+(WS.listener?onOff(true,'On'):'<button class="btn sm pri" data-act="wlistener">Turn on</button>')+'</div>';
   h+='<div class="btns"><button class="btn" data-act="wapps">Choose apps to watch'+(WS.apps.length?' ('+WS.apps.length+')':'')+'</button></div>';
   if(WS.listener)h+='<div class="note">'+(WS.lastAt?'Last notification read: <b>'+esc(WS.lastApp)+'</b>, '+esc(agoT(WS.lastAt))+'.':'No notification read from your watched apps yet. Make a small payment to test, or check the apps you picked.')+'</div>';
-  h+='<div class="prow"><span class="grow"><span class="t">Keep detection running</span><span class="s">'+(WS.battery?'Battery saver won’t stop it':'Some phones (Realme, OPPO, Xiaomi, Vivo…) stop it to save battery. Set Finance to <b>Don’t optimise</b> / <b>Unrestricted</b>.')+'</span></span>'+(WS.battery?onOff(true,'OK'):'<button class="btn sm pri" data-act="wbattery">Fix</button>')+'</div>';
+  var batOk=WS.battery||WS.batteryDone;
+  h+='<div class="prow"><span class="grow"><span class="t">Keep detection running</span><span class="s">'+(WS.battery?'Android lets Finance run in the background':WS.batteryDone?'You’ve allowed background activity':'Some phones (Realme, OPPO, Xiaomi, Vivo…) stop apps to save battery. Tap <b>Allow</b> and choose <b>Allow</b> / <b>Don’t optimise</b>. If your phone has its own <b>Allow background activity</b> switch and it’s on, tap <b>I’ve done this</b>.')+'</span></span>'+(batOk?onOff(true,'OK'):'')+'</div>';
+  if(!WS.battery)h+='<div class="btns" style="margin-top:4px">'+(WS.batteryDone?'<button class="btn sm" data-act="wbattery">Open battery settings</button><button class="btn sm" data-act="wbatundo">Show the warning again</button>':'<button class="btn sm pri" data-act="wbattery">Allow</button><button class="btn sm" data-act="wbatdone">I’ve done this</button>')+'</div>';
+  h+=detectLog();
   h+='<div class="sl" style="margin-top:16px">Find past payments in your SMS</div><div class="btns" style="margin-top:0">'+[7,30,90].map(function(d){return '<button class="btn sm" data-act="wscan" data-d="'+d+'"'+(SCANNING?' disabled':'')+'>'+(d===7?'Last week':'Last '+d+' days')+'</button>';}).join('')+'</div>';
   h+='<div class="sl" style="margin-top:16px">Options</div><div class="chips"><button class="chip'+(WS.credits?' on':'')+'" data-act="wopt" data-o="credits">Also money received</button><button class="chip'+(WS.skipPersonal?' on':'')+'" data-act="wopt" data-o="skipPersonal">Skip SMS from phone numbers</button></div>';
   h+='<details class="rvmsg"><summary>Can’t turn something on?</summary><div class="note">On Android 13 and newer, apps installed outside the Play Store need one extra step before they’re allowed to read SMS or notifications: open <b>App info</b> → the <b>⋮</b> menu (top right) → <b>Allow restricted settings</b>, then come back and tap Turn on again.</div><div class="btns"><button class="btn sm" data-act="wappinfo">Open App info</button></div>'+
     '<div class="note">Android only lets an app see notifications as they arrive or still in your notification shade. Older notifications you’ve already cleared can’t be read, but past SMS can: use <b>Find past payments</b>.</div></details>';
   return h+checkBox()+'</div>';}
+function detectLog(){var lg=(WS&&WS.log||[]).slice().reverse();
+  return '<details class="rvmsg"><summary>Detection log'+(lg.length?' ('+lg.length+')':'')+'</summary><div class="note">What happened with each message from your watched apps and bank SMS, newest first. No amounts or message text are kept here.</div>'+
+    (lg.length?'<div class="list">'+lg.map(function(e){return '<div class="row" style="cursor:default"><span class="grow"><span class="t">'+esc(e.from||'')+'</span><span class="s">'+esc(e.what||'')+'</span></span><span class="s" style="white-space:nowrap">'+esc(agoT(Number(e.t)||0))+'</span></div>';}).join('')+'</div><div class="btns"><button class="btn sm" data-act="wlogclear">Clear log</button></div>'
+      :'<div class="empty">Nothing yet. Make a small payment to test.</div>')+'</details>';}
 function checkBox(){return '<div class="hr-line"></div><div class="sl">Check a message</div><textarea id="chkin" rows="3" placeholder="Paste a bank SMS or notification text to see what the app reads from it"></textarea><div class="btns"><button class="btn sm" data-act="chk">Check</button></div><div id="chkout" class="msg"></div>';}
 function appsModal(){
   var q=APPQ.trim().toLowerCase(),sugg=/bank|pay|wallet|cash|card|upi|money|finance|jazz|easypaisa|hbl|meezan|ubl|mcb|alfalah|askari|faysal|habib|allied|sada|naya|konnect|zindigi|gpay|phonepe|paytm|bhim/i;
@@ -1113,7 +1121,10 @@ function payAct(a,el,id){var it;
   case 'wsmsoff':nat('PayWatch','setOptions',{smsOn:false}).then(function(s){WS=s;render();});return true;
   case 'wlistener':allowAway();nat('PayWatch','openListenerSettings');toast('Find Finance in the list and switch it on');return true;
   case 'wappinfo':allowAway();nat('PayWatch','openAppInfo');return true;
-  case 'wbattery':allowAway();nat('PayWatch','openBattery');toast('Find Finance and choose Don’t optimise / Unrestricted');return true;
+  case 'wbattery':allowAway();nat('PayWatch','openBattery');return true;
+  case 'wbatdone':nat('PayWatch','batteryDone',{done:true}).then(function(s){WS=s;render();});return true;
+  case 'wbatundo':nat('PayWatch','batteryDone',{done:false}).then(function(s){WS=s;render();});return true;
+  case 'wlogclear':nat('PayWatch','clearLog').then(function(s){WS=s;render();});return true;
   case 'skout':skippedToQueue(id,'debit');toast('Moved to Waiting for you');render();return true;
   case 'skin':skippedToQueue(id,'credit');toast('Moved to Waiting for you');render();return true;
   case 'skdrop':PAY.skipped=PAY.skipped.filter(function(q){return q.id!==id;});persist();render();return true;
@@ -1163,7 +1174,7 @@ if(B0.notice)setTimeout(function(){modal={title:'Restored from backup',body:'<di
 
 enter();render();
 /* ---------- automatic app updates ---------- */
-var APP_VERSION=2,updReady=false,swReg=null;
+var APP_VERSION=3,updReady=false,swReg=null;
 function busy(){return view==='add'||view==='edit'||!!modal||!!payForm;}
 var updTarget=0;
 function applyUpdate(target){updTarget=target||updTarget;

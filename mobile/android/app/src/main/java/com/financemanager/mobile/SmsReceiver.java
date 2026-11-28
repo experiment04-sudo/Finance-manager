@@ -40,10 +40,16 @@ public class SmsReceiver extends BroadcastReceiver {
                 long time = t == null || t <= 0 ? System.currentTimeMillis() : t;
                 JSONObject item = PendingStore.item("sms", from, from, from, body, time, r);
                 if (!WatchPrefs.wanted(ctx, r)) {
-                    if (r.amount > 0) PendingStore.addSkipped(ctx, item, WatchPrefs.reason(ctx, r));
+                    if (r.amount > 0) {
+                        String why = WatchPrefs.reason(ctx, r);
+                        PendingStore.addSkipped(ctx, item, why);
+                        WatchPrefs.log(ctx, "SMS " + from, "Not added automatically: " + why);
+                    }
                     continue;
                 }
-                if (PendingStore.add(ctx, item, "sms|" + from + "|" + time + "|" + body)) Notifier.show(ctx, item);
+                int res = PendingStore.add(ctx, item, "sms|" + from + "|" + body);
+                boolean shown = res == PendingStore.ADDED && Notifier.show(ctx, item);
+                WatchPrefs.log(ctx, "SMS " + from, WatchPrefs.outcome(res, shown, ctx));
             }
         } catch (Exception ignored) {
         }

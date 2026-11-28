@@ -71,6 +71,39 @@ final class WatchPrefs {
         return p(c).getString("lastApp", "");
     }
 
+    /** Detection log: time, where from and what happened. No amounts or message text. */
+    static void log(Context c, String from, String what) {
+        try {
+            org.json.JSONArray a = new org.json.JSONArray(p(c).getString("log", "[]"));
+            a.put(new org.json.JSONObject().put("t", System.currentTimeMillis()).put("from", from).put("what", what));
+            while (a.length() > 30) a.remove(0);
+            p(c).edit().putString("log", a.toString()).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    static String logJson(Context c) {
+        return p(c).getString("log", "[]");
+    }
+
+    static void clearLog(Context c) {
+        p(c).edit().remove("log").apply();
+    }
+
+    static boolean batteryDone(Context c) {
+        return p(c).getBoolean("batteryDone", false);
+    }
+
+    static void setBatteryDone(Context c, boolean on) {
+        p(c).edit().putBoolean("batteryDone", on).apply();
+    }
+
+    static String outcome(int res, boolean shown, Context c) {
+        if (res == PendingStore.DUPLICATE) return "Same message again within 2 min: not added twice";
+        if (res == PendingStore.FAILED) return "Error saving it: " + PendingStore.lastError;
+        return "Added to Notifications" + (shown ? " · alert shown" : " · alert not shown (notifications off for Finance)");
+    }
+
     static boolean wanted(Context c, PayParser.Result r) {
         if (r.amount <= 0) return false;
         if ("debit".equals(r.dir)) return true;

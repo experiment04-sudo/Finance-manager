@@ -30,7 +30,7 @@ final class Notifier {
         nm.createNotificationChannel(ch);
     }
 
-    static void show(Context ctx, JSONObject item) {
+    static boolean show(Context ctx, JSONObject item) {
         try {
             ensureChannel(ctx);
             String id = item.optString("id");
@@ -69,9 +69,13 @@ final class Notifier {
                 .setAutoCancel(true)
                 .setContentIntent(pi)
                 .build();
-            NotificationManagerCompat.from(ctx).notify(id.hashCode(), n);
-        } catch (SecurityException ignored) {
-            /* notifications not allowed: the payment still waits in the app's To review list */
+            NotificationManagerCompat nm = NotificationManagerCompat.from(ctx);
+            if (!nm.areNotificationsEnabled()) return false;
+            nm.notify(id.hashCode(), n);
+            return true;
+        } catch (SecurityException e) {
+            /* notifications not allowed: the payment still waits in the app's Notifications tab */
+            return false;
         }
     }
 }

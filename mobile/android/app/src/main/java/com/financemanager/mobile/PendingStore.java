@@ -33,14 +33,32 @@ final class PendingStore {
 
     private PendingStore() {}
 
-    /** Adds an item unless the same message was already seen. Returns false for a duplicate. */
-    static boolean add(Context ctx, JSONObject item, String dedupeKey) {
+    static final int ADDED = 1, DUPLICATE = 0, FAILED = -1;
+    /** Same message again within this time = the app re-posting or updating its notification, not a new payment. */
+    static final long SAME_WINDOW = 2 * 60_000L;
+    static String lastError = "";
+
+    /**
+     * Adds an item unless the very same message was seen in the last 2 minutes.
+     * (Two real payments can have identical text, e.g. the same amount to the same person, so
+     * older identical messages count as new payments.)
+     */
+    static int add(Context ctx, JSONObject item, String dedupeKey) {
         synchronized (LOCK) {
             try {
                 JSONObject st = read(ctx);
                 JSONArray seen = st.getJSONArray("seen"), items = st.getJSONArray("items");
                 String h = hash(dedupeKey);
-                for (int i = 0; i < seen.length(); i++) if (h.equals(seen.getString(i))) return false;
+                long now = item.optLong("time", System.currentTimeMillis());
+                for (int i = 0; i < seen.length(); i++) {
+                    String e = seen.getString(i);
+                    int c = e.lastIndexOf(':');
+                    if (c < 0 || !h.equals(e.substring(0, c))) continue;
+                    try {
+                        if (Math.abs(now - Long.parseLong(e.substring(c + 1))) < SAME_WINDOW) return DUPLICATE;
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
                 /* the same payment often arrives twice (bank SMS + bank app): same amount within 10 minutes */
                 long amt = item.optLong("amount", -1), at = item.optLong("time", 0);
                 for (int i = 0; i < items.length(); i++) {
@@ -50,14 +68,15 @@ final class PendingStore {
                         item.put("dupOf", o.optString("id"));
                     }
                 }
-                seen.put(h);
+                seen.put(h + ":" + now);
                 while (seen.length() > MAX_SEEN) seen.remove(0);
                 items.put(item);
                 while (items.length() > MAX_ITEMS) items.remove(0);
                 write(ctx, st);
-                return true;
+                return ADDED;
             } catch (Exception e) {
-                return false;
+                lastError = e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
+                return FAILED;
             }
         }
     }
@@ -66,21 +85,26 @@ final class PendingStore {
      * A message from a watched app (or a bank-looking SMS) that wasn't turned into a suggestion,
      * kept with the reason so the app can show it under "Not added automatically".
      */
-    static void addSkipped(Context ctx, JSONObject item, String reason) {
+    static int addSkipped(Context ctx, JSONObject item, String reason) {
         synchronized (LOCK) {
             try {
                 JSONObject st = read(ctx);
                 JSONArray sk = st.getJSONArray("skipped");
                 String text = item.optString("text") + "|" + item.optString("title");
+                long now = item.optLong("time", 0);
                 for (int i = 0; i < sk.length(); i++) {
                     JSONObject o = sk.getJSONObject(i);
-                    if ((o.optString("text") + "|" + o.optString("title")).equals(text) && o.optString("origin").equals(item.optString("origin"))) return;
+                    if ((o.optString("text") + "|" + o.optString("title")).equals(text) && o.optString("origin").equals(item.optString("origin"))
+                            && Math.abs(o.optLong("time", 0) - now) < SAME_WINDOW) return DUPLICATE;
                 }
                 item.put("reason", reason);
                 sk.put(item);
                 while (sk.length() > MAX_SKIPPED) sk.remove(0);
                 write(ctx, st);
-            } catch (Exception ignored) {
+                return ADDED;
+            } catch (Exception e) {
+                lastError = e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
+                return FAILED;
             }
         }
     }

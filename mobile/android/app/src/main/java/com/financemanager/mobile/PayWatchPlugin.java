@@ -77,6 +77,12 @@ public class PayWatchPlugin extends Plugin {
         r.put("lastAt", WatchPrefs.lastAt(getContext()));
         r.put("lastApp", WatchPrefs.lastApp(getContext()));
         r.put("battery", batteryFree());
+        r.put("batteryDone", WatchPrefs.batteryDone(getContext()));
+        try {
+            r.put("log", new JSArray(WatchPrefs.logJson(getContext())));
+        } catch (Exception e) {
+            r.put("log", new JSArray());
+        }
         r.put("sdk", Build.VERSION.SDK_INT);
         call.resolve(r);
     }
@@ -96,18 +102,42 @@ public class PayWatchPlugin extends Plugin {
         return pm != null && pm.isIgnoringBatteryOptimizations(getContext().getPackageName());
     }
 
-    /** Battery settings, so the phone doesn't stop payment detection to save power. */
+    /**
+     * Asks Android "let Finance always run in the background?" (a yes/no dialog). If the phone
+     * doesn't offer that dialog, opens the battery settings list instead.
+     */
     @PluginMethod
     public void openBattery(PluginCall call) {
-        Intent i = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Intent ask = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getContext().getPackageName()));
+        ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
-            getContext().startActivity(i);
+            getContext().startActivity(ask);
+            call.resolve();
+            return;
+        } catch (Exception ignored) {
+        }
+        Intent list = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+        list.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            getContext().startActivity(list);
         } catch (Exception e) {
             openAppInfo(call);
             return;
         }
         call.resolve();
+    }
+
+    /** "I've done this": for phones whose own background setting Android can't report. */
+    @PluginMethod
+    public void batteryDone(PluginCall call) {
+        WatchPrefs.setBatteryDone(getContext(), !Boolean.FALSE.equals(call.getBoolean("done", true)));
+        status(call);
+    }
+
+    @PluginMethod
+    public void clearLog(PluginCall call) {
+        WatchPrefs.clearLog(getContext());
+        status(call);
     }
 
     private boolean listenerEnabled() {

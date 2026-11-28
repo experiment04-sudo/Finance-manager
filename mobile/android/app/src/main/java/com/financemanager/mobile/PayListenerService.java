@@ -60,14 +60,18 @@ public class PayListenerService extends NotificationListenerService {
             long time = sbn.getPostTime();
             JSONObject item = PendingStore.item("app", pkg, name, title, text, time, r);
             if (!WatchPrefs.wanted(this, r)) {
-                PendingStore.addSkipped(this, item, WatchPrefs.reason(this, r));
+                String why = WatchPrefs.reason(this, r);
+                int res = PendingStore.addSkipped(this, item, why);
+                WatchPrefs.log(this, name, res == PendingStore.FAILED ? "Error saving it: " + PendingStore.lastError
+                    : res == PendingStore.DUPLICATE ? "Same message again within 2 min" : "Not added automatically: " + why);
                 return;
             }
-            /* same notification updated or re-posted: only once */
-            if (PendingStore.add(this, item, "app|" + pkg + "|" + all)) {
-                if (notify) Notifier.show(this, item);
-            }
-        } catch (Exception ignored) {
+            /* the same notification re-posted or updated within 2 minutes: only once */
+            int res = PendingStore.add(this, item, "app|" + pkg + "|" + all);
+            boolean shown = res == PendingStore.ADDED && notify && Notifier.show(this, item);
+            WatchPrefs.log(this, name, !notify && res == PendingStore.ADDED ? "Added to Notifications (was already in the shade)" : WatchPrefs.outcome(res, shown, this));
+        } catch (Exception e) {
+            WatchPrefs.log(this, sbn.getPackageName(), "Error: " + e.getClass().getSimpleName());
         }
     }
 
