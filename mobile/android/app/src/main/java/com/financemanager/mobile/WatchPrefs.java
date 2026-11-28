@@ -58,36 +58,9 @@ final class WatchPrefs {
         return "Couldn't tell if money went out or came in";
     }
 
-    /** Remembers the last notification read from a watched app, so Settings can show detection is working. */
-    static void markRead(Context c, String appName) {
-        p(c).edit().putLong("lastAt", System.currentTimeMillis()).putString("lastApp", appName).apply();
-    }
-
-    static long lastAt(Context c) {
-        return p(c).getLong("lastAt", 0);
-    }
-
-    static String lastApp(Context c) {
-        return p(c).getString("lastApp", "");
-    }
-
-    /** Detection log: time, where from and what happened. No amounts or message text. */
-    static void log(Context c, String from, String what) {
-        try {
-            org.json.JSONArray a = new org.json.JSONArray(p(c).getString("log", "[]"));
-            a.put(new org.json.JSONObject().put("t", System.currentTimeMillis()).put("from", from).put("what", what));
-            while (a.length() > 30) a.remove(0);
-            p(c).edit().putString("log", a.toString()).apply();
-        } catch (Exception ignored) {
-        }
-    }
-
-    static String logJson(Context c) {
-        return p(c).getString("log", "[]");
-    }
-
-    static void clearLog(Context c) {
-        p(c).edit().remove("log").apply();
+    /** Earlier versions kept the log and "last read" here, unencrypted: remove them (they now live in the encrypted store). */
+    static void dropOldPlainLog(Context c) {
+        p(c).edit().remove("log").remove("lastAt").remove("lastApp").apply();
     }
 
     static boolean batteryDone(Context c) {

@@ -42,9 +42,13 @@ import java.util.Set;
 )
 public class PayWatchPlugin extends Plugin {
 
+    /** The payment notification you tapped, kept until the app is unlocked and asks for it. */
+    private static String tapId = null;
+
     @Override
     public void load() {
         Notifier.ensureChannel(getContext());
+        WatchPrefs.dropOldPlainLog(getContext());
         rebind();
         Intent i = getActivity().getIntent();
         if (i != null) handleOnNewIntent(i);
@@ -57,9 +61,19 @@ public class PayWatchPlugin extends Plugin {
         String id = intent == null ? null : intent.getStringExtra(Notifier.EXTRA_ID);
         if (id == null) return;
         intent.removeExtra(Notifier.EXTRA_ID);
+        tapId = id;
         JSObject d = new JSObject();
         d.put("id", id);
-        notifyListeners("pendingTap", d, true);
+        notifyListeners("pendingTap", d, false);
+    }
+
+    /** Returns (once) the payment notification that opened the app. */
+    @PluginMethod
+    public void consumeTap(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("id", tapId);
+        tapId = null;
+        call.resolve(r);
     }
 
     @PluginMethod
@@ -74,12 +88,15 @@ public class PayWatchPlugin extends Plugin {
         r.put("skipPersonal", WatchPrefs.skipPersonal(getContext()));
         r.put("apps", new JSArray(new ArrayList<>(WatchPrefs.apps(getContext()))));
         r.put("waiting", PendingStore.count(getContext()));
-        r.put("lastAt", WatchPrefs.lastAt(getContext()));
-        r.put("lastApp", WatchPrefs.lastApp(getContext()));
+        JSONObject meta = PendingStore.meta(getContext());
+        JSONObject last = meta.optJSONObject("last");
+        r.put("lastAt", last == null ? 0 : last.optLong("at", 0));
+        r.put("lastApp", last == null ? "" : last.optString("app", ""));
         r.put("battery", batteryFree());
         r.put("batteryDone", WatchPrefs.batteryDone(getContext()));
         try {
-            r.put("log", new JSArray(WatchPrefs.logJson(getContext())));
+            JSONArray lg = meta.optJSONArray("log");
+            r.put("log", lg == null ? new JSArray() : new JSArray(lg.toString()));
         } catch (Exception e) {
             r.put("log", new JSArray());
         }
@@ -136,7 +153,7 @@ public class PayWatchPlugin extends Plugin {
 
     @PluginMethod
     public void clearLog(PluginCall call) {
-        WatchPrefs.clearLog(getContext());
+        PendingStore.clearLog(getContext());
         status(call);
     }
 
@@ -278,15 +295,27 @@ public class PayWatchPlugin extends Plugin {
         });
     }
 
-    /** Hands over every waiting payment and clears the native queue. */
+    /** What's waiting; it stays queued until ackPending confirms the app saved it. */
     @PluginMethod
-    public void takePending(PluginCall call) {
+    public void peekPending(PluginCall call) {
         rebind();
         try {
-            call.resolve(JSObject.fromJSONObject(PendingStore.takeAll(getContext())));
+            call.resolve(JSObject.fromJSONObject(PendingStore.peekAll(getContext())));
         } catch (Exception e) {
             call.reject("Couldn't read detected payments");
         }
+    }
+
+    @PluginMethod
+    public void ackPending(PluginCall call) {
+        Set<String> ids = new HashSet<>();
+        try {
+            JSArray a = call.getArray("ids");
+            for (int i = 0; i < a.length(); i++) ids.add(a.getString(i));
+        } catch (Exception ignored) {
+        }
+        PendingStore.ack(getContext(), ids);
+        call.resolve();
     }
 
     @PluginMethod

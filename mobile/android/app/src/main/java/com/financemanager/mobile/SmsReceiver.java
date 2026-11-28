@@ -43,13 +43,13 @@ public class SmsReceiver extends BroadcastReceiver {
                     if (r.amount > 0) {
                         String why = WatchPrefs.reason(ctx, r);
                         PendingStore.addSkipped(ctx, item, why);
-                        WatchPrefs.log(ctx, "SMS " + from, "Not added automatically: " + why);
+                        PendingStore.log(ctx, "SMS " + from, "Not added automatically: " + why);
                     }
                     continue;
                 }
                 int res = PendingStore.add(ctx, item, "sms|" + from + "|" + body);
                 boolean shown = res == PendingStore.ADDED && Notifier.show(ctx, item);
-                WatchPrefs.log(ctx, "SMS " + from, WatchPrefs.outcome(res, shown, ctx));
+                PendingStore.log(ctx, "SMS " + from, WatchPrefs.outcome(res, shown, ctx));
             }
         } catch (Exception ignored) {
         }

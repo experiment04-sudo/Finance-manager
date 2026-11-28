@@ -109,17 +109,18 @@ final class PendingStore {
         }
     }
 
-    /** Hands over every waiting item (and skipped message) and empties the queue: the app now holds them, encrypted. */
-    static JSONObject takeAll(Context ctx) {
+    /**
+     * Shows the app what's waiting WITHOUT removing it. Items stay here until the app confirms
+     * (ack) that it has saved them in its own encrypted data, so nothing is lost if the app is
+     * locked, closed or crashes in between.
+     */
+    static JSONObject peekAll(Context ctx) {
         synchronized (LOCK) {
             JSONObject out = new JSONObject();
             try {
                 JSONObject st = read(ctx);
                 out.put("items", st.getJSONArray("items"));
                 out.put("skipped", st.getJSONArray("skipped"));
-                st.put("items", new JSONArray());
-                st.put("skipped", new JSONArray());
-                write(ctx, st);
             } catch (Exception e) {
                 try {
                     out.put("items", new JSONArray());
@@ -128,6 +129,70 @@ final class PendingStore {
                 }
             }
             return out;
+        }
+    }
+
+    /** The app has saved these: remove them from the queue. */
+    static void ack(Context ctx, java.util.Set<String> ids) {
+        if (ids.isEmpty()) return;
+        synchronized (LOCK) {
+            try {
+                JSONObject st = read(ctx);
+                for (String k : new String[] { "items", "skipped" }) {
+                    JSONArray a = st.getJSONArray(k), keep = new JSONArray();
+                    for (int i = 0; i < a.length(); i++) if (!ids.contains(a.getJSONObject(i).optString("id"))) keep.put(a.get(i));
+                    st.put(k, keep);
+                }
+                write(ctx, st);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /** Detection log and "last read", kept encrypted with the queue (no amounts or message text). */
+    static void log(Context ctx, String from, String what) {
+        synchronized (LOCK) {
+            try {
+                JSONObject st = read(ctx);
+                JSONArray a = st.getJSONArray("log");
+                a.put(new JSONObject().put("t", System.currentTimeMillis()).put("from", from).put("what", what));
+                while (a.length() > 30) a.remove(0);
+                write(ctx, st);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    static void markRead(Context ctx, String app) {
+        synchronized (LOCK) {
+            try {
+                JSONObject st = read(ctx);
+                st.put("last", new JSONObject().put("at", System.currentTimeMillis()).put("app", app));
+                write(ctx, st);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    static JSONObject meta(Context ctx) {
+        synchronized (LOCK) {
+            try {
+                JSONObject st = read(ctx);
+                return new JSONObject().put("log", st.getJSONArray("log")).put("last", st.optJSONObject("last") == null ? new JSONObject() : st.getJSONObject("last"));
+            } catch (Exception e) {
+                return new JSONObject();
+            }
+        }
+    }
+
+    static void clearLog(Context ctx) {
+        synchronized (LOCK) {
+            try {
+                JSONObject st = read(ctx);
+                st.put("log", new JSONArray());
+                write(ctx, st);
+            } catch (Exception ignored) {
+            }
         }
     }
 
@@ -149,7 +214,7 @@ final class PendingStore {
 
     private static JSONObject read(Context ctx) throws Exception {
         File f = new File(ctx.getFilesDir(), FILE);
-        JSONObject empty = new JSONObject().put("items", new JSONArray()).put("seen", new JSONArray()).put("skipped", new JSONArray());
+        JSONObject empty = new JSONObject().put("items", new JSONArray()).put("seen", new JSONArray()).put("skipped", new JSONArray()).put("log", new JSONArray());
         if (!f.exists()) return empty;
         byte[] all = readAll(f);
         if (all.length < 13) return empty;
@@ -161,6 +226,7 @@ final class PendingStore {
             if (!o.has("items")) o.put("items", new JSONArray());
             if (!o.has("seen")) o.put("seen", new JSONArray());
             if (!o.has("skipped")) o.put("skipped", new JSONArray());
+            if (!o.has("log")) o.put("log", new JSONArray());
             return o;
         } catch (Exception e) {
             /* damaged or tampered file: the encryption check fails, so start clean rather than trust it */

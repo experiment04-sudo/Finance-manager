@@ -32,6 +32,11 @@ final class PayParser {
         "(?i)\\b(credited|received|deposited|refund(?:ed)?|cashback|reversed|cr|sent you|sent to you|transferred to you|paid you)\\b");
     private static final Pattern MERCHANT = Pattern.compile(
         "(?i)\\b(?:at|to|towards|@)\\s+([A-Za-z0-9][A-Za-z0-9&.'_\\- ]{1,40}?)(?=\\s+(?:on|via|ref|from|using|with|dated|is|was|has|avl|bal|upi|txn|tid|at)\\b|[.,;:\\n(]|$)");
+    /* who sent you money: "… from AHMED RAZA on …" or "Ahmed Ammar sent you PKR 1" */
+    private static final Pattern FROM = Pattern.compile(
+        "(?i)\\bfrom\\s+([A-Za-z][A-Za-z .'\\-]{1,40}?)(?=\\s+(?:on|via|ref|to|at|in|into|a/?c|account)\\b|[.,;:\\n(]|$)");
+    private static final Pattern SENT_YOU = Pattern.compile(
+        "(?im)^\\s*([A-Za-z][A-Za-z .'\\-]{1,40}?)\\s+(?:has\\s+)?(?:sent|transferred|paid)\\s+you\\b");
     private static final Pattern NOT_MERCHANT = Pattern.compile(
         "(?i)^(?:(?:your|ur|a/?c|ac|acct|account|card|you|the|beneficiary|mobile)\\b|(?:rs|inr|pkr|usd)\\b|[0-9₹$€£])");
 
@@ -70,6 +75,18 @@ final class PayParser {
             if (name.length() < 2 || NOT_MERCHANT.matcher(name).find()) continue;
             r.merchant = name;
             break;
+        }
+        if (r.merchant.isEmpty() && "credit".equals(r.dir)) {
+            for (Pattern p : new Pattern[] { SENT_YOU, FROM }) {
+                Matcher f = p.matcher(t);
+                if (f.find()) {
+                    String name = f.group(1).trim();
+                    if (name.length() >= 2 && !NOT_MERCHANT.matcher(name).find()) {
+                        r.merchant = name;
+                        break;
+                    }
+                }
+            }
         }
         return r;
     }

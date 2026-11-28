@@ -21,7 +21,7 @@
   "t": "Rs 5,000.00 credited to your account XX9876 from AHMED RAZA on 26-11-2026. Bal Rs 25,000",
   "amount": 500000,
   "dir": "credit",
-  "merchant": ""
+  "merchant": "AHMED RAZA"
  },
  {
   "t": "INR 349.00 debited from A/c XX1122 on 28Nov. UPI to SWIGGY. Ref 432112. Avl bal INR 9,021.10",
@@ -81,18 +81,24 @@
   "t": "Money Received\nAhmed Ammar sent you PKR 1 🎉",
   "amount": 100,
   "dir": "credit",
-  "merchant": ""
+  "merchant": "Ahmed Ammar"
  },
  {
   "t": "Ahmed Ammar sent you PKR 250",
   "amount": 25000,
   "dir": "credit",
-  "merchant": ""
+  "merchant": "Ahmed Ammar"
  },
  {
   "t": "You sent PKR 1,000 to Bilal on SadaPay",
   "amount": 100000,
   "dir": "debit",
   "merchant": "Bilal"
+ },
+ {
+  "t": "You have received PKR 25,000 from ABC TRADERS in your SadaPay account",
+  "amount": 2500000,
+  "dir": "credit",
+  "merchant": "ABC TRADERS"
  }
 ]

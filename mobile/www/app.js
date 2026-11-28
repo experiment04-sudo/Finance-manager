@@ -15,6 +15,20 @@ var NATIVE=!!(window.Capacitor&&typeof window.Capacitor.isNativePlatform==='func
 function nat(p,m,o){return NATIVE?window.Capacitor.nativePromise(p,m,o||{}):Promise.reject(new Error('Only in the Android app'));}
 var IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
 
+/* ---------- line icons (stroke = current text colour) ---------- */
+function svg(p,w){return '<svg viewBox="0 0 24 24" width="'+(w||22)+'" height="'+(w||22)+'" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+p+'</svg>';}
+var IC={
+  trackers:svg('<path d="M4 6h16M4 12h16M4 18h10"/>'),
+  money:svg('<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 14.5h2"/>'),
+  inbox:svg('<path d="M3 13l2.6-7h12.8L21 13v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M3 13h5l1.5 2.5h5L16 13h5"/>'),
+  people:svg('<circle cx="9" cy="8" r="3.2"/><path d="M3 19c.8-3.2 3.2-5 6-5s5.2 1.8 6 5M16 5.2a3 3 0 0 1 0 5.6M18 14.2c1.6.7 2.6 2.3 3 4.8"/>'),
+  settings:svg('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'),
+  lock:svg('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',20),
+  sun:svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',20),
+  moon:svg('<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',20),
+  chev:svg('<path d="M9 6l6 6-6 6"/>',18),
+  check:svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>',16)};
+
 /* ---------- storage helpers ---------- */
 var K={vault:'fmm-vault',data:'fmm-data',bk:'fmm-bk-',slot:'fmm-bkslot',prefs:'fmm-prefs',fails:'fmm-fails',theme:'fmm-theme'};
 var NBK=5;
@@ -70,6 +84,9 @@ function loadData(){
   function rec(s,primary){try{var o=JSON.parse(s);if(o&&o.iv&&o.ct)cands.push({o:o,primary:primary});}catch(e){}}
   if(p)rec(p,true);
   for(var i=0;i<NBK;i++){var b=raw(K.bk+i);if(b)rec(b,false);}
+  var pv=raw(K.bk+'prev');if(pv)rec(pv,false);
+  /* time-spaced backups: carry on spacing them from the newest one, across restarts */
+  cands.forEach(function(c){if(!c.primary&&c.o.at>lastBk&&c.o.slot)lastBk=c.o.at;});
   var prim=cands.filter(function(c){return c.primary;}),bks=cands.filter(function(c){return !c.primary;}).sort(function(a,b){return (b.o.gen||0)-(a.o.gen||0);});
   var order=prim.concat(bks),had=!!(p||bks.length);
   function next(i){
@@ -88,9 +105,12 @@ function writeData(obj){
   var json=JSON.stringify(obj),gen=++GEN,at=Date.now();
   return seal(DEK,TE.encode(json),DATA_AAD).then(function(r){
     var s=JSON.stringify({v:1,gen:gen,at:at,iv:r.iv,ct:r.ct});
+    /* the previous save is kept, so a glitch while saving loses at most the latest change */
+    var old=raw(K.data);if(old){try{localStorage.setItem(K.bk+'prev',old);}catch(e){}}
     putStrict(K.data,s);
-    /* a backup copy at most every 20 minutes, rotating through 5 slots */
-    if(at-lastBk>20*60000||!raw(K.bk+'0')){var slot=((Number(raw(K.slot))||0)+1)%NBK;try{putStrict(K.bk+slot,s);localStorage.setItem(K.slot,String(slot));lastBk=at;}catch(e){}}
+    /* plus up to 5 older copies, at least 20 minutes apart, so a bad change can be undone further back */
+    if(at-lastBk>20*60000){var slot=((Number(raw(K.slot))||0)+1)%NBK;var sb=JSON.stringify({v:1,gen:gen,at:at,slot:1,iv:r.iv,ct:r.ct});
+      try{putStrict(K.bk+slot,sb);localStorage.setItem(K.slot,String(slot));lastBk=at;}catch(e){}}
   });
 }
 function wipeAll(){var ks=[];try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(k&&k.indexOf('fmm-')===0)ks.push(k);}ks.forEach(function(k){localStorage.removeItem(k);});}catch(e){}
@@ -112,7 +132,7 @@ function samt(v){return typeof v==='number'&&isFinite(v)&&v>0&&v<=1e13&&Math.rou
 function withU(o,src){if(typeof src.u==='number'&&isFinite(src.u))o.u=src.u;return o;}
 function sanitizeState(d){
   if(!d||typeof d!=='object'||!Array.isArray(d.friends)||!Array.isArray(d.txns))return null;
-  var o={v:2,currency:d.currency==null?'Rs':sstr(d.currency,5),cfgU:snum(d.cfgU),friends:[],trackers:[],txns:[],dead:{},updatedAt:snum(d.updatedAt)};
+  var o={v:2,currency:d.currency==null?'Rs':sstr(d.currency,5),cfgU:snum(d.cfgU),friends:[],trackers:[],txns:[],income:[],dead:{},updatedAt:snum(d.updatedAt)};
   d.friends.forEach(function(f){if(f&&RID.test(f.id)&&typeof f.name==='string'&&f.name.trim())o.friends.push(withU({id:f.id,name:f.name.slice(0,60)},f));});
   (Array.isArray(d.trackers)?d.trackers:[]).forEach(function(t){if(t&&RID.test(t.id)&&typeof t.name==='string')o.trackers.push(withU({id:t.id,name:t.name.slice(0,80)||'Tracker',ts:snum(t.ts),archived:!!t.archived},t));});
   d.txns.forEach(function(t){if(!t||!RID.test(t.id)||!samt(t.amount)||!RDATE.test(t.date))return;
@@ -125,7 +145,9 @@ function sanitizeState(d){
     if(!ok||!Object.keys(parts).length)return;
     var st={};if(t.settled&&typeof t.settled==='object')Object.keys(t.settled).forEach(function(k){if(RID.test(k)&&t.settled[k])st[k]=typeof t.settled[k]==='string'?t.settled[k].slice(0,10):true;});
     o.txns.push(withU({id:t.id,type:'expense',tracker:tr,desc:sstr(t.desc,120),cat:sstr(t.cat,20),amount:t.amount,date:t.date,payer:t.payer,split:{mode:t.split.mode,parts:parts},settled:st,ts:snum(t.ts)},t));});
-  if(d.dead&&typeof d.dead==='object')Object.keys(d.dead).forEach(function(k){if(/^[ftxc]_[a-z0-9]{1,24}$/.test(k)&&typeof d.dead[k]==='number'&&isFinite(d.dead[k]))o.dead[k]=d.dead[k];});
+  (Array.isArray(d.income)?d.income:[]).forEach(function(x){if(!x||!RID.test(x.id)||!samt(x.amount)||!RDATE.test(x.date))return;
+    o.income.push(withU({id:x.id,amount:x.amount,desc:sstr(x.desc,80),cat:sstr(x.cat,20),date:x.date,ts:snum(x.ts)},x));});
+  if(d.dead&&typeof d.dead==='object')Object.keys(d.dead).forEach(function(k){if(/^[ftxci]_[a-z0-9]{1,24}$/.test(k)&&typeof d.dead[k]==='number'&&isFinite(d.dead[k]))o.dead[k]=d.dead[k];});
   return o;
 }
 function sanitizeItem(it){
@@ -138,7 +160,10 @@ function sanitizeSkipped(it){if(!it||typeof it!=='object')return null;var id=sst
   return{id:id,src:it.src==='sms'?'sms':'app',origin:sstr(it.origin,200),originName:sstr(it.originName,80),title:sstr(it.title,200),text:sstr(it.text,2000),time:snum(it.time)||Date.now(),
     amount:samt(it.amount)?it.amount:-1,currency:sstr(it.currency,6),dir:['debit','credit'].indexOf(it.dir)>=0?it.dir:'unknown',merchant:sstr(it.merchant,60),reason:sstr(it.reason,80)||'Not a payment'};}
 function sanitizePay(p){p=p&&typeof p==='object'?p:{};
-  var o={queue:[],skipped:[],seen:{},lastTracker:RID.test(p.lastTracker)?p.lastTracker:'',syncPass:sstr(p.syncPass,200)};
+  var o={queue:[],skipped:[],history:[],seen:{},lastTracker:RID.test(p.lastTracker)?p.lastTracker:'',syncPass:sstr(p.syncPass,200),lastBackup:snum(p.lastBackup),nagAt:snum(p.nagAt)};
+  (Array.isArray(p.history)?p.history:[]).forEach(function(x){if(!x||!samt(x.amount))return;
+    o.history.push({id:sstr(x.id,44),time:snum(x.time),at:snum(x.at),app:sstr(x.app,40),amount:x.amount,currency:sstr(x.currency,6),dir:x.dir==='credit'?'credit':'debit',name:sstr(x.name,40),
+      status:['expense','income','paidback','ignored'].indexOf(x.status)>=0?x.status:'ignored'});});
   (Array.isArray(p.queue)?p.queue:[]).forEach(function(it){var s=sanitizeItem(it);if(s)o.queue.push(s);});o.queue=o.queue.slice(-500);
   (Array.isArray(p.skipped)?p.skipped:[]).forEach(function(it){var x=sanitizeSkipped(it);if(x)o.skipped.push(x);});o.skipped=o.skipped.slice(-60);
   if(p.seen&&typeof p.seen==='object'){var cut=Date.now()-150*864e5;Object.keys(p.seen).slice(-3000).forEach(function(k){var v=p.seen[k];if(Array.isArray(v)){v=v.filter(function(x){return typeof x==='number'&&x>cut;}).slice(-20);if(v.length)o.seen[k.slice(0,300)]=v;}});}
@@ -152,6 +177,8 @@ var P_OTP=/\b(otp|one[- ]?time|verification code|passcode|security code|do not s
 var P_DEB=/\b(debited|debit|spent|paid|sent|transferred|purchase[ds]?|withdrawn|withdrawal|charged|deducted|payment of|pos|txn of|dr|used at|has been used|bill paid)\b/i;
 var P_CRE=/\b(credited|received|deposited|refund(?:ed)?|cashback|reversed|cr|sent you|sent to you|transferred to you|paid you)\b/i;
 var P_MER=/\b(?:at|to|towards|@)\s+([A-Za-z0-9][A-Za-z0-9&.'_\- ]{1,40}?)(?=\s+(?:on|via|ref|from|using|with|dated|is|was|has|avl|bal|upi|txn|tid|at)\b|[.,;:\n(]|$)/gi;
+var P_FROM=/\bfrom\s+([A-Za-z][A-Za-z .'\-]{1,40}?)(?=\s+(?:on|via|ref|to|at|in|into|a\/?c|account)\b|[.,;:\n(]|$)/i;
+var P_SENTYOU=/^\s*([A-Za-z][A-Za-z .'\-]{1,40}?)\s+(?:has\s+)?(?:sent|transferred|paid)\s+you\b/im;
 var P_NOTMER=/^(?:(?:your|ur|a\/?c|ac|acct|account|card|you|the|beneficiary|mobile)\b|(?:rs|inr|pkr|usd)\b|[0-9₹$€£])/i;
 function parsePayment(text){
   var r={amount:-1,currency:'',dir:'unknown',merchant:'',otp:false};var t=String(text||'').replace(/ /g,' ');
@@ -164,6 +191,7 @@ function parsePayment(text){
   var d=P_DEB.exec(t),cr=P_CRE.exec(t);
   if(d&&(!cr||d.index<cr.index))r.dir='debit';else if(cr)r.dir='credit';
   P_MER.lastIndex=0;var mm;while((mm=P_MER.exec(t))){var nm=mm[1].trim();if(nm.length<2||P_NOTMER.test(nm))continue;r.merchant=nm;break;}
+  if(!r.merchant&&r.dir==='credit'){[P_SENTYOU,P_FROM].some(function(p){var f=p.exec(t);if(!f)return false;var n2=f[1].trim();if(n2.length<2||P_NOTMER.test(n2))return false;r.merchant=n2;return true;});}
   return r;
 }
 var CATGUESS=[['food',/food|restaurant|cafe|coffee|pizza|burger|kfc|mcdonald|domino|foodpanda|zomato|swiggy|bakery|biryani|tea\b|chai|subway|hardee/i],
@@ -181,7 +209,7 @@ var root=document.getElementById('root');
 function h(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 var lk={mode:V?'unlock':'setup',msg:'',busy:false,first:''};
 function lockView(){
-  var head='<div class="lock"><img src="icon-192.png" alt="" class="lockicon"><h1>Finance</h1>';
+  var head='<div class="lock"><div class="lockmark">'+svg('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',30)+'</div><h1>Finance</h1>';
   var m=lk.msg?'<div class="msg neg" role="alert">'+h(lk.msg)+'</div>':'';
   var wait=failWait();
   if(lk.mode==='damaged')return head+'<div class="card"><b>Your saved data couldn’t be read.</b><div class="note">It may be damaged. Nothing has been changed or deleted. Restore a backup file to continue, or erase this app’s data and start again.</div>'+
@@ -196,7 +224,7 @@ function lockView(){
       (c?'':'<div class="note">If you forget it, nobody can open your data, so keep an encrypted backup (Settings → Backup).</div>')+'</div></div>';}
   return head+'<div class="card"><b>Unlock</b>'+
     '<input id="lkpin" type="password" autocomplete="current-password" '+(V.kind==='pin'?'inputmode="numeric" ':'')+'placeholder="'+(V.kind==='pin'?'PIN':'Passphrase')+'" aria-label="PIN or passphrase"'+(wait?' disabled':'')+'>'+
-    '<div class="btns">'+(V.bio&&NATIVE?'<button class="btn" data-lk="bio">👆 Fingerprint</button>':'')+'<button class="btn pri" data-lk="unlock"'+(lk.busy||wait?' disabled':'')+'>'+(lk.busy?'Unlocking…':'Unlock')+'</button></div>'+
+    '<div class="btns">'+(V.bio&&NATIVE?'<button class="btn" data-lk="bio">Use fingerprint</button>':'')+'<button class="btn pri" data-lk="unlock"'+(lk.busy||wait?' disabled':'')+'>'+(lk.busy?'Unlocking…':'Unlock')+'</button></div>'+
     (wait?'<div class="msg neg">Too many wrong tries. Try again in '+Math.ceil(wait/1000)+' s.</div>':m)+'</div></div>';
 }
 var waitTimer=null;
@@ -233,9 +261,9 @@ function tryBio(){if(!V||!V.bio||!NATIVE)return;lk.busy=true;lockRender();
 root.addEventListener('click',lockClick);root.addEventListener('keydown',lockKey);root.addEventListener('change',lockChange);
 
 /* ---------- auto-lock when the app has been in the background ---------- */
-var hiddenAt=0,awayOk=0,started=false;
+var hiddenAt=0,awayOk=0,started=false,LOCKING=false;
 function allowAway(){awayOk=Date.now()+10*60000;}
-function lockNow(){saveChain.then(function(){location.reload();},function(){location.reload();});}
+function lockNow(){LOCKING=true;saveChain.then(function(){location.reload();},function(){location.reload();});}
 document.addEventListener('visibilitychange',function(){
   if(document.visibilityState==='hidden'){hiddenAt=Date.now();if(DEK)document.documentElement.classList.add('veil');return;}
   document.documentElement.classList.remove('veil');
@@ -259,15 +287,16 @@ if(V&&V.bio&&NATIVE&&!failWait())setTimeout(tryBio,250);
    ===================================================================================== */
 function startApp(B0){
 var PAY=sanitizePay(B0.pay);
-function persist(){saveData(function(){return{S:S,pay:PAY};});}
+function persist(){return saveData(function(){return{S:S,pay:PAY};});}
 /* ---------- local storage ---------- */
-function blank(){return{v:2,currency:'Rs',cfgU:0,friends:[],trackers:[],txns:[],dead:{},updatedAt:0};}
+function blank(){return{v:2,currency:'Rs',cfgU:0,friends:[],trackers:[],txns:[],income:[],dead:{},updatedAt:0};}
 function uid(){return Math.random().toString(36).slice(2,9).replace(/[^a-z0-9]/g,'x');}
 function migrate(d){
   if(!d||!d.v)return blank();
   if(!Array.isArray(d.trackers))d.trackers=[];
   if(!Array.isArray(d.friends))d.friends=[];
   if(!Array.isArray(d.txns))d.txns=[];
+  if(!Array.isArray(d.income))d.income=[];
   if(!d.dead||typeof d.dead!=='object')d.dead={};
   if(d.currency==null)d.currency='Rs';
   var loose=d.txns.filter(function(t){return !t.tracker;});
@@ -287,6 +316,7 @@ function recMap(){var m={};
   S.friends.forEach(function(f){m['f_'+f.id]=f;});
   S.trackers.forEach(function(t){m['t_'+t.id]=t;});
   S.txns.forEach(function(x){m['x_'+x.id]=x;});
+  S.income.forEach(function(x){m['i_'+x.id]=x;});
   m.c_cfg={currency:S.currency,u:S.cfgU};return m;}
 function bare(r){var o={};for(var k in r)if(k!=='u')o[k]=r[k];return JSON.stringify(o);}
 function getU(k,r){return k==='c_cfg'?(S.cfgU||0):(r.u||0);}
@@ -306,7 +336,7 @@ function lsSet(){stamp();lsWrite();}
 snap();lsSet();
 
 /* ---------- everything stays on this device, encrypted ---------- */
-function statusInfo(){return['🔒 Encrypted',''];}
+function statusInfo(){return['Encrypted',''];}
 function askRestore(d){ask('Replace all data?','Current data will be replaced with the backup ('+d.friends.length+' friends, '+d.txns.length+' transactions).','Restore',function(){S=migrate(JSON.parse(JSON.stringify(d)));S.dead={};snap();commit();toast('Backup restored');go('home');},true);}
 function refreshStatus(){var el=document.getElementById('status');if(el){var i=statusInfo();el.textContent=i[0];el.className=i[1];}}
 function commit(){S.updatedAt=Date.now();lsSet();refreshStatus();}
@@ -399,6 +429,9 @@ function parseHash(){var h=(location.hash||'').slice(1),m;P={};
   else if((m=/^tf-([a-z0-9]+)-([a-z0-9]+)$/.exec(h))&&tracker(m[1])&&friend(m[2])){view='tfriend';P.t=m[1];P.f=m[2];}
   else if((m=/^f-([a-z0-9]+)$/.exec(h))&&friend(m[1])){view='friend';P.f=m[1];}
   else if((m=/^rv-([a-zA-Z0-9_-]+)$/.exec(h))){view='review';P.focus=m[1];}
+  else if((m=/^inc-(new|[a-z0-9]+)$/.exec(h))){view='incform';P.inc=m[1];}
+  else if((m=/^set-(security|detect|data|general|about)$/.exec(h))){view='settings';P.sub=m[1];}
+  else if(h==='income')view='income';
   else if(h==='friends'||h==='settings'||h==='me'||h==='review')view=h;
   else view='home';}
 function go(h){if(location.hash==='#'+h){enter();render();}else location.hash=h;}
@@ -422,18 +455,18 @@ function clearDraft(){draft=null;}
 function render(){
   if((P.t&&!tracker(P.t))||(P.f&&!friend(P.f))||(view==='edit'&&!txById(P.x)))enter();
   var si=statusInfo();
-  var formView=view==='add'||view==='edit';
+  var formView=view==='add'||view==='edit'||view==='incform';
   root.className=formView?'wide':'';
-  var h='<header><h1>Finance Manager</h1><span class="hr"><button id="status" class="'+si[1]+'" data-act="go" data-h="settings">'+esc(si[0])+'</button><button class="icon" data-act="theme" title="Dark mode" aria-label="Switch dark mode">'+(isDark()?'☀️':'🌙')+'</button></span></header>';
+  var h='<header><h1>Finance</h1><span class="hr"><button class="icon" data-act="locknow" title="Lock" aria-label="Lock the app">'+IC.lock+'</button><button class="icon" data-act="theme" title="Dark mode" aria-label="Switch dark mode">'+(isDark()?IC.sun:IC.moon)+'</button></span></header>';
   if(typeof updReady!=='undefined'&&updReady)h+='<div class="card" style="display:flex;align-items:center;gap:10px;margin-bottom:12px;border-color:var(--acc)"><span class="grow"><b>Update ready</b><span class="s" style="display:block">It installs when you finish this screen.</span></span><button class="btn pri sm" data-act="doupdate">Update now</button></div>';
-  h+=({home:vHome,tracker:vTracker,add:vForm,edit:vForm,friends:vFriends,friend:vFriend,me:vMe,tfriend:vTFriend,settings:vSettings,review:vReview}[view]||vHome)();
-  var cur=(view==='friends'||view==='friend')?'friends':view==='settings'?'settings':view==='me'?'me':view==='review'?'review':'home';
-  var tabs=[['home','▤','Trackers'],['me','◔','Spending'],['review','🔔','Notifications'],['friends','☺','Friends'],['settings','⚙','Settings']];
+  h+=({home:vHome,tracker:vTracker,add:vForm,edit:vForm,friends:vFriends,friend:vFriend,me:vMe,tfriend:vTFriend,settings:vSettings,review:vReview,income:vIncome,incform:vIncForm}[view]||vHome)();
+  var cur=(view==='friends'||view==='friend')?'friends':view==='settings'?'settings':(view==='me'||view==='income')?'me':view==='review'?'review':'home';
+  var tabs=[['home',IC.trackers,'Trackers'],['me',IC.money,'Money'],['review',IC.inbox,'Inbox'],['friends',IC.people,'Friends'],['settings',IC.settings,'Settings']];
   if(!formView)h+='<nav><div class="in">'+tabs.map(function(t){return '<a href="#'+t[0]+'" class="'+(cur===t[0]?'on':'')+'"><span class="i">'+t[1]+(t[0]==='review'&&PAY.queue.length?'<span class="badge">'+(PAY.queue.length>99?'99+':PAY.queue.length)+'</span>':'')+'</span>'+t[2]+'</a>';}).join('')+'</div></nav>';
   if(modal)h+='<div class="modal" data-act="mclose"><div class="card" data-stop="1"><h3>'+esc(modal.title)+'</h3>'+(modal.body||'')+
     '<div class="btns"><button class="btn" data-act="mclose">'+(modal.ok?'Cancel':'Close')+'</button>'+(modal.ok?'<button class="btn '+(modal.danger?'danger':'pri')+'" data-act="mok">'+esc(modal.ok)+'</button>':'')+'</div></div></div>';
   root.innerHTML=h;
-  if(view==='add'||view==='edit')updateSplitInfo();
+  if(view==='add'||view==='edit')updateSplitInfo();if(view==='incform')fitAmt();
   if(view==='tracker'||view==='me')preloadXLSX();
   var mi=document.getElementById('m-in');if(mi){mi.focus();mi.select&&mi.select();}
 }
@@ -454,7 +487,7 @@ function vHome(){
   else if(!act.length)h+='<div class="card empty">Make a tracker for each purpose — a trip, your flat, office lunches.</div>';
   else h+='<div class="list">'+act.map(trackerRow).join('')+'</div>';
   h+='<div class="btns"><button class="btn pri full" data-act="newt">+ New tracker</button></div>';
-  if(!NATIVE)h+='<div class="btns"><button class="btn sm full" data-act="pastesms">📋 Paste a bank SMS</button></div>';
+  if(!NATIVE)h+='<div class="btns"><button class="btn sm full" data-act="pastesms">Paste a bank SMS</button></div>';
   if(arc.length){h+='<div class="btns"><button class="btn sm" data-act="togarc">'+(showArchived?'Hide':'Show')+' archived ('+arc.length+')</button></div>';
     if(showArchived)h+='<h2>Archived</h2><div class="list">'+arc.map(trackerRow).join('')+'</div>';}
   return h;
@@ -464,14 +497,14 @@ function vTracker(){
   var h='<button class="back" data-act="go" data-h="home">‹ Trackers</button>';
   h+='<div class="title"><h3>'+esc(tr.name)+(tr.archived?' <span class="tag">archived</span>':'')+'</h3><button class="btn sm" data-act="tmenu">•••</button></div>';
   h+='<div class="stats"><div class="card stat"><div class="l">Owed to you</div><div class="v pos">'+fmt(tt.owed)+'</div></div><div class="card stat"><div class="l">You owe</div><div class="v neg">'+fmt(tt.owe)+'</div></div></div>';
-  h+='<div class="btns"><a class="btn pri" href="#add-'+tr.id+'">+ Add expense</a><button class="btn xl" data-act="xlsx" data-id="'+tr.id+'">⤓ Excel sheet</button></div>';
+  h+='<div class="btns"><a class="btn pri" href="#add-'+tr.id+'">+ Add expense</a><button class="btn" data-act="xlsx" data-id="'+tr.id+'">Export to Excel</button></div>';
   var open=S.friends.filter(function(f){return tt.b[f.id];}).sort(function(x,y){return Math.abs(tt.b[y.id])-Math.abs(tt.b[x.id]);});
   var all=txIn(tr.id);
   h+='<div class="seg" style="margin-top:18px"><button class="'+(P.tab==='owed'?'on':'')+'" data-act="go" data-h="t-'+tr.id+'">Owed ('+open.length+')</button><button class="'+(P.tab==='activity'?'on':'')+'" data-act="go" data-h="ta-'+tr.id+'">Activity ('+all.length+')</button></div>';
   if(P.tab==='owed'){
     h+='<h2>Who owes what</h2>';
     if(!all.length)h+='<div class="card empty">No expenses yet. Add the first one.</div>';
-    else if(!open.length)h+='<div class="card empty">Everyone is settled up in this tracker 🎉</div>';
+    else if(!open.length)h+='<div class="card empty">Everyone is settled up in this tracker</div>';
     else h+='<div class="list">'+open.map(function(f){var b=tt.b[f.id];return '<button class="row" data-act="go" data-h="tf-'+tr.id+'-'+f.id+'"><span class="av">'+initial(f.name)+'</span><span class="grow"><span class="t">'+esc(f.name)+'</span><span class="s">'+balTxt(b)+'</span></span>'+signAmt(b)+'</button>';}).join('')+'</div><div class="note">Tap a name to mark payments or send a reminder.</div>';
   }else{
     h+='<h2>All activity</h2>';
@@ -486,10 +519,10 @@ function txRow(t,showTracker){
     return '<button class="row" data-act="opent" data-id="'+t.id+'"><span class="av">⇄</span><span class="grow"><span class="t">'+esc(t.dir==='in'?n+' paid you':'You paid '+n)+'</span><span class="s">'+tg+dfmt(t.date)+(t.note?' · '+esc(t.note):'')+'</span></span><span class="amt">'+fmt(t.amount)+'</span></button>';}
   var ppl=Object.keys(t.split.parts).length,ds=debtors(t),np=ds.filter(function(d){return d.paid;}).length;
   var st=!ds.length?'':np===ds.length?' · <span class="pos">✓ all paid back</span>':np?' · '+np+' of '+ds.length+' paid back':'';
-  return '<button class="row" data-act="opent" data-id="'+t.id+'"><span class="av sq">'+(t.cat&&CAT[t.cat]?CAT[t.cat][0]:initial(t.desc||'E'))+'</span><span class="grow"><span class="t">'+esc(t.desc||'Expense')+'</span><span class="s">'+tg+dfmt(t.date)+' · '+esc(nameOf(t.payer))+' paid · '+ppl+' '+(ppl===1?'person':'people')+st+'</span></span><span class="amt">'+fmt(t.amount)+'</span></button>';
+  return '<button class="row" data-act="opent" data-id="'+t.id+'"><span class="av sq">'+initial(t.desc||catName(t.cat))+'</span><span class="grow"><span class="t">'+esc(t.desc||'Expense')+'</span><span class="s">'+tg+dfmt(t.date)+' · '+esc(nameOf(t.payer))+' paid · '+ppl+' '+(ppl===1?'person':'people')+st+'</span></span><span class="amt">'+fmt(t.amount)+'</span></button>';
 }
 function vForm(){
-  if(!draft||!tracker(draft.tracker)){enter();if(!draft||(view!=='add'&&view!=='edit'))return ({tracker:vTracker,friends:vFriends,friend:vFriend,me:vMe,tfriend:vTFriend,settings:vSettings,review:vReview}[view]||vHome)();}
+  if(!draft||!tracker(draft.tracker)){enter();if(!draft||(view!=='add'&&view!=='edit'))return ({tracker:vTracker,friends:vFriends,friend:vFriend,me:vMe,tfriend:vTFriend,settings:vSettings,review:vReview,income:vIncome,incform:vIncForm}[view]||vHome)();}
   draft.q='';var tr=tracker(draft.tracker);
   var h='<div class="ftop"><span class="side"><button class="tlink" data-act="go" data-h="ta-'+tr.id+'">‹ '+esc(tr.name)+'</button></span><h3>'+(draft.id?'Edit expense':'New expense')+'</h3><span class="side r">'+(draft.id?'<button class="tlink danger" data-act="deltx" data-id="'+draft.id+'">Delete</button>':'')+'</span></div>';
   var src=draft.payRef?itemById(draft.payRef):null;
@@ -602,9 +635,9 @@ function pending(fid,tid){var list=chron(tid).filter(function(t){return involves
   list.forEach(function(t,i){run+=effect(t,fid);if(run===0)start=i+1;});return list.slice(start);}
 function line(t,fid){var e=effect(t,fid),label=t.type==='payment'?(t.dir==='in'?'Paid back':'I paid you'):(t.desc||'Expense');return '• '+label+' ('+dfmt(t.date)+'): '+(e<0?'−':'')+fmt(e);}
 function reminderT(f,tid){var bal=balances(tid)[f.id],tr=tracker(tid),lines=pending(f.id,tid).map(function(t){return line(t,f.id);});
-  if(!bal)return 'Hi '+f.name+'! We’re all settled up for '+tr.name+' 🙌';
+  if(!bal)return 'Hi '+f.name+'! We’re all settled up for '+tr.name+'';
   return 'Hi '+f.name+'! Here’s '+(bal>0?'what’s pending':'what I owe you')+' for '+tr.name+':\n'+lines.join('\n')+'\n\n'+(bal>0?'Total you owe me: ':'Total I owe you: ')+fmt(bal);}
-function reminderAll(f){var b=balances(null)[f.id];if(!b)return 'Hi '+f.name+'! We’re all settled up 🙌';
+function reminderAll(f){var b=balances(null)[f.id];if(!b)return 'Hi '+f.name+'! We’re all settled up';
   var lines=S.trackers.map(function(tr){var x=balances(tr.id)[f.id];return x?'• '+tr.name+': '+(x<0?'I owe you ':'')+fmt(x):null;}).filter(Boolean);
   return 'Hi '+f.name+'! Here’s where we stand:\n'+lines.join('\n')+'\n\n'+(b>0?'Total you owe me: ':'Total I owe you: ')+fmt(b);}
 function remCard(text){return '<h2>Send a reminder</h2><div class="card"><div class="s" style="white-space:pre-wrap">'+esc(text)+'</div><div class="btns"><button class="btn" data-act="copy">Copy text</button><a class="btn" href="https://wa.me/?text='+encodeURIComponent(text)+'" target="_blank" rel="noopener">WhatsApp</a></div></div>';}
@@ -645,9 +678,9 @@ function vTFriend(){
   else h+=capped(hist,function(t){return histRow(t,f.id,false);})+'<div class="note">+ means they owe you more, − means less.</div>';
   return h;
 }
-var CATS=[['food','🍔','Food'],['transport','🚗','Transport'],['groceries','🛒','Groceries'],['shopping','🛍️','Shopping'],['bills','🧾','Bills'],['fun','🎉','Fun'],['health','💊','Health'],['other','📦','Other']];
+var CATS=[['food','','Food'],['transport','','Transport'],['groceries','','Groceries'],['shopping','','Shopping'],['bills','','Bills'],['fun','','Fun'],['health','','Health'],['other','','Other']];
 var CAT={};CATS.forEach(function(c){CAT[c[0]]=[c[1],c[2]];});
-function catChips(){return CATS.map(function(c){return '<button class="chip'+(draft.cat===c[0]?' on':'')+'" data-act="cat" data-c="'+c[0]+'">'+c[1]+' '+c[2]+'</button>';}).join('');}
+function catChips(){return CATS.map(function(c){return '<button class="chip'+(draft.cat===c[0]?' on':'')+'" data-act="cat" data-c="'+c[0]+'">'+c[2]+'</button>';}).join('');}
 function catName(c){return c&&CAT[c]?CAT[c][1]:'Uncategorised';}
 var meMonth=today().slice(0,7);
 function monthName(m){if(m==='all')return 'All time';var d=new Date(m+'-15T12:00');return d.toLocaleDateString('en-GB',{month:'short',year:'numeric'});}
@@ -661,17 +694,17 @@ function vMe(){
   var ml=Object.keys(months).sort().reverse();
   var rows=myRows(meMonth),total=rows.reduce(function(a,r){return a+r.mine;},0);
   var paid=rows.reduce(function(a,r){return a+(r.t.payer==='me'?r.t.amount:0);},0);
-  var h='<div class="chips" style="margin-top:4px">'+ml.concat(['all']).map(function(m){return '<button class="chip'+(meMonth===m?' on':'')+'" data-act="mmonth" data-m="'+m+'">'+monthName(m)+'</button>';}).join('')+'</div>';
+  var h=moneySeg('me')+'<div class="chips scroll">'+ml.concat(['all']).map(function(m){return '<button class="chip'+(meMonth===m?' on':'')+'" data-act="mmonth" data-m="'+m+'">'+monthName(m)+'</button>';}).join('')+'</div>';
   h+='<div class="card hero" style="margin-top:12px"><div class="s">Spent on yourself · '+esc(monthName(meMonth))+'</div><div class="v">'+fmt(total)+'</div><div class="s" style="margin-top:4px">'+rows.length+' expense'+(rows.length===1?'':'s')+(paid?' · you paid '+fmt(paid)+' upfront in total':'')+'</div>';
-  if(rows.length)h+='<div class="btns"><button class="btn xl" data-act="mexport">⤓ Excel sheet</button></div>';
+  if(rows.length)h+='<div class="btns"><button class="btn" data-act="mexport">Export to Excel</button></div>';
   h+='</div>';
   if(!rows.length)return h+'<div class="card empty" style="margin-top:12px">Nothing here yet. Expenses count when you include <b>You</b> in the split — for something only for you, split it with just <b>You</b>.</div>';
-  var byC={},byT={};rows.forEach(function(r){var c=r.t.cat||'';if(!byC[c])byC[c]={v:0,label:(c&&CAT[c]?CAT[c][0]+' ':'')+esc(catName(c))};byC[c].v+=r.mine;
+  var byC={},byT={};rows.forEach(function(r){var c=r.t.cat||'';if(!byC[c])byC[c]={v:0,label:esc(catName(c))};byC[c].v+=r.mine;
     var tr=tracker(r.t.tracker),tk=r.t.tracker;if(!byT[tk])byT[tk]={v:0,label:esc(tr?tr.name:'—')};byT[tk].v+=r.mine;});
   h+='<h2>By category</h2>'+bars(byC,total);
   if(Object.keys(byT).length>1)h+='<h2>By tracker</h2>'+bars(byT,total);
   h+='<h2>Where it went</h2>'+capped(rows.slice().reverse(),function(r){var t=r.t,tr=tracker(t.tracker);
-    return '<button class="row" data-act="opent" data-id="'+t.id+'"><span class="av sq">'+(t.cat&&CAT[t.cat]?CAT[t.cat][0]:initial(t.desc||'E'))+'</span><span class="grow"><span class="t">'+esc(t.desc||'Expense')+'</span><span class="s">'+(tr?'<span class="tag">'+esc(tr.name)+'</span>':'')+dfmt(t.date)+' · '+esc(catName(t.cat))+(r.mine!==t.amount?' · of '+fmt(t.amount):'')+'</span></span><span class="amt">'+fmt(r.mine)+'</span></button>';});
+    return '<button class="row" data-act="opent" data-id="'+t.id+'"><span class="av sq">'+initial(t.desc||catName(t.cat))+'</span><span class="grow"><span class="t">'+esc(t.desc||'Expense')+'</span><span class="s">'+(tr?'<span class="tag">'+esc(tr.name)+'</span>':'')+dfmt(t.date)+' · '+esc(catName(t.cat))+(r.mine!==t.amount?' · of '+fmt(t.amount):'')+'</span></span><span class="amt">'+fmt(r.mine)+'</span></button>';});
   h+='<div class="note">Amounts are your share of each expense. Tap one to edit it or set its category.</div>';
   return h;
 }
@@ -785,7 +818,7 @@ function saveExpense(){
   debtors(t).forEach(function(d){if(d.paid)rec.settled[d.id]=draft.settled[d.id];});
   var i=draft.id?S.txns.findIndex(function(x){return x.id===draft.id;}):-1;
   if(i>=0){rec.ts=S.txns[i].ts;rec.u=S.txns[i].u;S.txns[i]=rec;}else{rec.ts=Date.now();S.txns.push(rec);}
-  var was=i>=0,tid=draft.tracker;if(draft.payRef)payDone(draft.payRef);clearDraft();commit();toast(was?'Expense updated':'Expense saved');go('ta-'+tid);
+  var was=i>=0,tid=draft.tracker;if(draft.payRef)payDone(draft.payRef,'expense');clearDraft();commit();toast(was?'Expense updated':'Expense saved');go('ta-'+tid);
 }
 root.addEventListener('click',function(e){
   var el=e.target.closest('[data-act]');if(!el)return;
@@ -873,140 +906,232 @@ root.addEventListener('keydown',function(e){if(e.key!=='Enter')return;
 
 
 /* =====================================================================================
-   Detected payments: "To review" list, prefilled expenses, detection settings
+   Detected transactions: Inbox (waiting, not added automatically, last 7 days)
    ===================================================================================== */
 function localDate(ms){var d=new Date(ms||Date.now());return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+function hhmm(ms){return new Date(ms).toTimeString().slice(0,5);}
 function sigOf(it){return (it.origin||'')+'|'+String(it.text||'').replace(/\s+/g,' ').trim().toLowerCase().slice(0,400);}
-/* adds detected payments, skipping the very same message seen within 2 minutes (e.g. a history scan finding an SMS that
-   already came in live). Identical messages further apart are real separate payments, e.g. the same amount to the same person. */
+/* names without account or phone numbers: any word with 3+ digits is dropped */
+function cleanName(s){return String(s||'').split(/\s+/).filter(function(w){return (w.match(/\d/g)||[]).length<3&&!/^[*xX•#]{2,}/.test(w);}).join(' ').replace(/\s+/g,' ').trim().slice(0,40);}
+function appLabel(it){var n=it.originName||it.origin||'';return (it.src==='sms'&&(n.match(/\d/g)||[]).length>=3)?'SMS':it.src==='paste'?'Pasted message':cleanName(n)||'SMS';}
+function knownId(id){return PAY.queue.some(function(q){return q.id===id;})||PAY.skipped.some(function(q){return q.id===id;})||PAY.history.some(function(q){return q.id===id;});}
+/* adds detected transactions, skipping the very same message seen within 2 minutes (e.g. a history scan finding an SMS
+   that already came in live). Identical messages further apart are real separate payments. */
 function addItems(list){var added=0;
-  (list||[]).forEach(function(x){var it=sanitizeItem(x);if(!it)return;
+  (list||[]).forEach(function(x){var it=sanitizeItem(x);if(!it||knownId(it.id))return;
     var sig=sigOf(it),times=PAY.seen[sig]||[];
     if(times.some(function(t){return Math.abs(t-it.time)<2*60000;}))return;
-    if(PAY.queue.some(function(q){return q.id===it.id;}))it.id=it.id+uid().slice(0,3);
     if(!it.dupOf){var d=PAY.queue.filter(function(q){return q.amount===it.amount&&q.src!==it.src&&Math.abs(q.time-it.time)<10*60000;})[0];if(d)it.dupOf=d.id;}
     times.push(it.time);PAY.seen[sig]=times.slice(-20);PAY.queue.push(it);added++;});
-  if(added){PAY.queue.sort(function(a,b){return a.time-b.time;});if(PAY.queue.length>500)PAY.queue=PAY.queue.slice(-500);persist();}
+  if(added){PAY.queue.sort(function(a,b){return a.time-b.time;});if(PAY.queue.length>500)PAY.queue=PAY.queue.slice(-500);}
   return added;}
+/* messages from watched apps that weren't turned into suggestions, with the reason: shown so nothing is silently lost */
+function addSkipped(list){var n=0;(list||[]).forEach(function(x){var it=sanitizeSkipped(x);if(!it||knownId(it.id))return;
+  if(PAY.skipped.some(function(q){return q.text===it.text&&q.title===it.title&&q.origin===it.origin&&Math.abs(q.time-it.time)<2*60000;}))return;
+  PAY.skipped.push(it);n++;});
+  if(n){PAY.skipped.sort(function(a,b){return a.time-b.time;});PAY.skipped=PAY.skipped.slice(-60);}return n;}
 function itemById(id){return PAY.queue.filter(function(q){return q.id===id;})[0]||null;}
-function payDone(id){PAY.queue=PAY.queue.filter(function(q){return q.id!==id;});}
+function skippedById(id){return PAY.skipped.filter(function(q){return q.id===id;})[0]||null;}
+/* Last 7 days: what was detected and what you did. No message text and no numbers are kept. */
+var WEEK=7*864e5;
+function histAdd(it,status){if(!it||!(it.amount>0))return;
+  PAY.history.push({id:it.id,time:it.time,at:Date.now(),app:appLabel(it),amount:it.amount,currency:it.currency||'',dir:it.dir,name:cleanName(it.merchant),status:status});
+  pruneHist();}
+function pruneHist(){var cut=Date.now()-WEEK;PAY.history=PAY.history.filter(function(h){return h.time>cut;}).slice(-300);}
+function payDone(id,status){var it=itemById(id);PAY.queue=PAY.queue.filter(function(q){return q.id!==id;});if(it)histAdd(it,status||'ignored');}
 function curOf(it){var c=String(it.currency||'').toUpperCase();return c==='RS'?'Rs':c||(S.currency||'');}
 function itemMoney(it){return (curOf(it)?curOf(it)+' ':'')+num(it.amount);}
-function maybeEntered(it){var d=localDate(it.time);return S.txns.some(function(t){return t.amount===it.amount&&t.date===d;});}
-function pullPending(){if(!NATIVE)return Promise.resolve(0);
-  return nat('PayWatch','takePending').then(function(r){var n=addItems(r&&r.items),k=addSkipped(r&&r.skipped);if(n||k){refreshAfterPay();}return n;},function(){return 0;});}
-/* messages from watched apps that weren't turned into suggestions, with the reason: shown so nothing is silently lost */
-function addSkipped(list){var n=0;(list||[]).forEach(function(x){var it=sanitizeSkipped(x);if(!it)return;
-  if(PAY.skipped.some(function(q){return q.text===it.text&&q.title===it.title&&q.origin===it.origin&&Math.abs(q.time-it.time)<2*60000;}))return;
-  if(PAY.skipped.some(function(q){return q.id===it.id;}))it.id=it.id+uid().slice(0,3);
-  PAY.skipped.push(it);n++;});
-  if(n){PAY.skipped.sort(function(a,b){return a.time-b.time;});PAY.skipped=PAY.skipped.slice(-60);persist();}return n;}
-function skippedById(id){return PAY.skipped.filter(function(q){return q.id===id;})[0]||null;}
-function skippedToQueue(id,dir){var it=skippedById(id);if(!it||!(it.amount>0))return;
-  PAY.skipped=PAY.skipped.filter(function(q){return q!==it;});
-  var q=JSON.parse(JSON.stringify(it));q.dir=dir;delete q.reason;q.id='k'+q.id;addItems([q]);persist();}
-function refreshAfterPay(){if(view==='home'||view==='review')softRender();else{var n=document.querySelector('nav a[href="#review"]');if(n)softRender();}}
+function maybeEntered(it){var d=localDate(it.time);return S.txns.some(function(t){return t.amount===it.amount&&t.date===d;})||S.income.some(function(t){return t.amount===it.amount&&t.date===d;});}
+
+/* Android hands detected transactions over but keeps them until we confirm they're saved in our encrypted data,
+   so a lock, crash or closed app in between can't lose them. */
+var pulling=null;
+function pullPending(){if(!NATIVE||LOCKING)return Promise.resolve(0);if(pulling)return pulling;
+  pulling=nat('PayWatch','peekPending').then(function(r){
+    var items=(r&&r.items)||[],sk=(r&&r.skipped)||[],ids=items.concat(sk).map(function(x){return x&&x.id;}).filter(Boolean);
+    if(!ids.length)return 0;
+    var n=addItems(items),k=addSkipped(sk);
+    return persist().then(function(){if(LOCKING)return n;return nat('PayWatch','ackPending',{ids:ids}).catch(function(){}).then(function(){if(n||k)refreshAfterPay();return n;});});
+  },function(){return 0;}).then(function(n){pulling=null;return n;},function(){pulling=null;return 0;});
+  return pulling;}
+function refreshAfterPay(){softRender();}
+function openTapped(){if(!NATIVE||LOCKING)return;
+  pullPending().then(function(){return nat('PayWatch','consumeTap');}).then(function(r){if(r&&r.id)openPending(String(r.id));}).catch(function(){});}
+function openPending(id){var it=itemById(id);if(!it){go('review');return;}
+  var act=activeTrackers();if(it.dir==='debit'&&act.length===1&&!modal){startFromItem(it,act[0].id);return;}
+  go('rv-'+id);}
 
 function startFromItem(it,tid){
-  draft=newDraft(tid);draft.amount=cStr(it.amount);draft.desc=(it.merchant||'').slice(0,80);draft.date=localDate(it.time);
+  draft=newDraft(tid);draft.amount=cStr(it.amount);draft.desc=cleanName(it.merchant).slice(0,80);draft.date=localDate(it.time);
   draft.cat=guessCat(it.merchant+' '+it.text+' '+it.originName);draft.payRef=it.id;
   PAY.lastTracker=tid;go('add-'+tid);}
 function activeTrackers(){return S.trackers.filter(function(t){return !t.archived;});}
 function pickTracker(it){var act=activeTrackers();
   if(act.length===1){startFromItem(it,act[0].id);return;}
   var order=act.slice().sort(function(a,b){return (b.id===PAY.lastTracker)-(a.id===PAY.lastTracker);});
-  modal={title:'Add '+itemMoney(it)+' to…',body:'<div class="btns" style="flex-direction:column">'+order.map(function(t){return '<button class="btn'+(t.id===PAY.lastTracker?' pri':'')+'" data-act="rvto" data-id="'+it.id+'" data-t="'+t.id+'">'+esc(t.name)+'</button>';}).join('')+
-    '<button class="btn" data-act="rvnewt" data-id="'+it.id+'">+ New tracker</button></div>'};render();}
+  modal={title:'Add '+itemMoney(it)+' to',body:'<div class="btns" style="flex-direction:column">'+order.map(function(t){return '<button class="btn'+(t.id===PAY.lastTracker?' pri':'')+'" data-act="rvto" data-id="'+it.id+'" data-t="'+t.id+'">'+esc(t.name)+'</button>';}).join('')+
+    '<button class="btn" data-act="rvnewt" data-id="'+it.id+'">New tracker</button></div>'};render();}
 function pickFriendPaid(it){
   if(!S.friends.length){toast('Add the friend first, in Friends.');return;}
   var b=balances(null),fs=byRecent(null).slice().sort(function(x,y){return (b[y.id]>0)-(b[x.id]>0);});
-  modal={title:'Who paid you '+itemMoney(it)+'?',body:'<div class="chips">'+fs.map(function(f){return '<button class="chip" data-act="rvfriend" data-id="'+it.id+'" data-f="'+f.id+'">'+esc(f.name)+(b[f.id]>0?' · owes '+esc(fmt(b[f.id])):'')+'</button>';}).join('')+'</div><div class="note">It’s recorded as a payment in the tracker where they owe you the most.</div>'};render();}
+  modal={title:'Who paid you '+itemMoney(it)+'?',body:'<div class="chips">'+fs.map(function(f){return '<button class="chip" data-act="rvfriend" data-id="'+it.id+'" data-f="'+f.id+'">'+esc(f.name)+(b[f.id]>0?' · owes '+esc(fmt(b[f.id])):'')+'</button>';}).join('')+'</div><div class="note">Recorded as a payment in the tracker where they owe you the most.</div>'};render();}
 function friendPaid(it,fid){
   var best=null,bv=0;S.trackers.forEach(function(t){var v=balances(t.id)[fid]||0;if(v>bv){bv=v;best=t;}});
   if(!best)best=tracker(PAY.lastTracker)||activeTrackers()[0];
   if(!best){toast('Make a tracker first.');return;}
-  payment(fid,best.id,'in',it.amount,localDate(it.time),(it.originName?'via '+it.originName:'').slice(0,60));payDone(it.id);commit();modal=null;toast('Payment from '+nameOf(fid)+' saved in '+best.name);go('review');}
+  payment(fid,best.id,'in',it.amount,localDate(it.time),(it.originName?'via '+appLabel(it):'').slice(0,60));payDone(it.id,'paidback');commit();modal=null;toast('Payment from '+nameOf(fid)+' saved in '+best.name);go('review');}
 
+function itemCard(it){var credit=it.dir==='credit';
+  var tags=(it.history?'<span class="tag">from SMS history</span>':'')+(it.dupOf&&itemById(it.dupOf)?'<span class="tag warn">maybe a repeat</span>':'')+(maybeEntered(it)?'<span class="tag warn">maybe already added</span>':'');
+  return '<div class="card rv'+(it.id===P.focus?' focus':'')+'"><div class="rvtop"><span class="grow"><span class="rvamt '+(credit?'pos':'')+'">'+(credit?'+ ':'')+esc(itemMoney(it))+'</span>'+
+    '<span class="t">'+esc(cleanName(it.merchant)||(credit?'Money received':'Payment'))+'</span><span class="s">'+esc(appLabel(it))+' · '+esc(dfmt(localDate(it.time)))+' '+esc(hhmm(it.time))+'</span></span></div>'+
+    (tags?'<div style="margin-top:6px">'+tags+'</div>':'')+
+    '<details class="rvmsg"><summary>Original message</summary><div class="s">'+esc(it.text||it.title)+'</div></details>'+
+    '<div class="btns">'+(credit?'<button class="btn pri" data-act="rvinc" data-id="'+it.id+'">Add as income</button><button class="btn" data-act="rvpaid" data-id="'+it.id+'">Friend paid me back</button>'
+      :'<button class="btn pri" data-act="rvadd" data-id="'+it.id+'">Add expense</button>')+
+    '<button class="btn" data-act="rvdrop" data-id="'+it.id+'">Ignore</button></div></div>';}
 function vReview(){
   var q=PAY.queue.slice().reverse();
   if(P.focus){var fi=q.filter(function(x){return x.id===P.focus;})[0];if(fi)q=[fi].concat(q.filter(function(x){return x!==fi;}));}
-  var h='<div class="title"><h3>Notifications</h3>'+(q.length?'<button class="btn sm" data-act="rvclear">Dismiss all</button>':'')+'</div>';
-  h+=NATIVE?healthLine():'<div class="btns" style="margin-top:0"><button class="btn pri full" data-act="pastesms">📋 Paste a bank SMS</button></div>';
-  h+='<h2>Waiting for you'+(q.length?' ('+q.length+')':'')+'</h2>';
-  if(!q.length){h+='<div class="card empty">Nothing waiting. Payments spotted in your bank SMS'+(NATIVE?' and in the apps you watch':'')+' show up here until you add or dismiss them.</div>';
-    if(NATIVE)h+='<div class="btns"><button class="btn" data-act="go" data-h="settings">Detection settings</button></div>';return h+skippedList();}
-  h+=q.map(function(it){var credit=it.dir==='credit',when=new Date(it.time);
-    var tags=(it.history?'<span class="tag">from history</span>':'')+(it.dupOf&&itemById(it.dupOf)?'<span class="tag warn">maybe a repeat</span>':'')+(maybeEntered(it)?'<span class="tag warn">maybe already added</span>':'');
-    return '<div class="card rv'+(it.id===P.focus?' focus':'')+'"><div class="rvtop"><span class="grow"><span class="rvamt '+(credit?'pos':'')+'">'+(credit?'+':'')+esc(itemMoney(it))+'</span>'+
-      '<span class="t">'+esc(it.merchant||(credit?'Money received':'Payment'))+'</span><span class="s">'+esc(it.originName||it.origin||'Pasted')+' · '+esc(dfmt(localDate(it.time)))+' '+esc(when.toTimeString().slice(0,5))+'</span></span></div>'+
-      (tags?'<div style="margin-top:6px">'+tags+'</div>':'')+
-      '<details class="rvmsg"><summary>Message</summary><div class="s">'+esc(it.text||it.title)+'</div></details>'+
-      '<div class="btns">'+(credit?'<button class="btn pri" data-act="rvpaid" data-id="'+it.id+'">Friend paid me back</button>':'<button class="btn pri" data-act="rvadd" data-id="'+it.id+'">Add expense</button>')+
-      '<button class="btn" data-act="rvdrop" data-id="'+it.id+'">'+(credit?'Ignore':'Not an expense')+'</button></div></div>';}).join('<div style="height:10px"></div>');
-  h+='<div class="note">Nothing is saved until you tap Add and then Save. The amount, date and place are filled in for you; check them first.</div>';
-  return h+skippedList();
+  var h='<div class="title"><h3>Inbox</h3>'+(q.length>1?'<button class="btn sm" data-act="rvclear">Ignore all</button>':'')+'</div>';
+  h+=NATIVE?healthLine():'<div class="btns" style="margin-top:0"><button class="btn full" data-act="pastesms">Paste a bank SMS</button></div>';
+  h+='<h2>Waiting for you'+(q.length?' · '+q.length:'')+'</h2>';
+  if(!q.length)h+='<div class="card empty">Nothing waiting. Transactions found in your bank SMS'+(NATIVE?' and watched apps':'')+' stay here until you add or ignore them.</div>';
+  else h+=q.map(itemCard).join('<div style="height:10px"></div>')+'<div class="note">Nothing is saved until you tap Add and then Save.</div>';
+  return h+skippedList()+weekList();
 }
+function weekList(){pruneHist();
+  var rows=PAY.history.map(function(x){return x;}).concat(PAY.queue.filter(function(q){return q.time>Date.now()-WEEK;}).map(function(q){return{id:q.id,time:q.time,app:appLabel(q),amount:q.amount,currency:q.currency,dir:q.dir,name:cleanName(q.merchant),status:'waiting'};}))
+    .sort(function(a,b){return b.time-a.time;});
+  var L={expense:'Added as expense',income:'Added as income',paidback:'Friend paid back',ignored:'Ignored',waiting:'Waiting'};
+  var h='<h2>Last 7 days</h2>';
+  if(!rows.length)return h+'<div class="card empty">Detected transactions from the past week show here, with what you did about each one.</div>';
+  return h+'<div class="list week">'+rows.map(function(x){var cr=x.dir==='credit';
+    return '<div class="row hist"><span class="grow"><span class="t">'+esc(x.name||(cr?'Money received':'Payment'))+'</span><span class="s">'+esc(x.app)+' · '+esc(dfmt(localDate(x.time)))+' '+esc(hhmm(x.time))+'</span></span>'+
+      '<span class="amt"><span class="'+(cr?'pos':'')+'">'+(cr?'+':'−')+esc(itemMoney(x))+'</span><small class="st-'+x.status+'">'+L[x.status]+'</small></span></div>';}).join('')+'</div>'+
+    '<div class="note">Kept for 7 days. Only the app, name, amount and what you did: no message text, account or phone numbers.</div>';}
 function healthLine(){
   if(!WS){loadWS();return '';}
   var on=WS.listener&&WS.apps.length,sms=WS.sms&&WS.smsOn;
-  if(!on&&!sms)return '<button class="card rvbar" data-act="go" data-h="settings"><span class="rvdot warn">!</span><span class="grow"><b>Detection is off</b><span class="s" style="display:block">Turn on Bank SMS or App notifications in Settings.</span></span><span class="s">›</span></button>';
+  if(!on&&!sms)return '<button class="card rvbar warn" data-act="go" data-h="set-detect"><span class="grow"><b>Detection is off</b><span class="s" style="display:block">Turn on bank SMS or app notifications.</span></span><span class="s">›</span></button>';
   var parts=[];if(sms)parts.push('bank SMS');if(on)parts.push(WS.apps.length+' app'+(WS.apps.length===1?'':'s'));
-  return '<div class="note">✓ Watching '+esc(parts.join(' and '))+(WS.lastAt?' · last read '+esc(WS.lastApp||'')+' '+esc(agoT(WS.lastAt)):on?' · nothing read from your apps yet':'')+'</div>';}
+  return '<div class="note">Watching '+esc(parts.join(' and '))+(WS.lastAt?' · last read '+esc(WS.lastApp||'')+' '+esc(agoT(WS.lastAt)):on?' · nothing read from your apps yet':'')+'</div>';}
 function agoT(t){var s=Math.round((Date.now()-t)/1000);if(s<60)return 'just now';if(s<3600)return Math.round(s/60)+' min ago';if(s<86400)return Math.round(s/3600)+' h ago';return dfmt(localDate(t));}
 function skippedList(){var sk=PAY.skipped.slice().reverse();if(!sk.length)return '';
-  return '<h2>Not added automatically ('+sk.length+')</h2><div class="note" style="margin-top:-2px">Messages from your watched apps that didn’t look like a payment out. If one was, add it here.</div>'+
-    sk.map(function(it){return '<div class="card rv sk"><div class="rvtop"><span class="grow"><span class="t">'+(it.amount>0?esc(itemMoney(it))+' · ':'')+esc(it.originName||it.origin)+'</span><span class="s">'+esc(dfmt(localDate(it.time)))+' '+esc(new Date(it.time).toTimeString().slice(0,5))+' · <span class="tag warn">'+esc(it.reason)+'</span></span></span></div>'+
+  return '<details class="rvmsg skbox"'+(sk.length<=3?' open':'')+'><summary>Not added automatically · '+sk.length+'</summary><div class="note">Messages from your watched apps that didn’t look like a transaction. If one was, add it.</div>'+
+    sk.map(function(it){return '<div class="card rv sk"><div class="rvtop"><span class="grow"><span class="t">'+(it.amount>0?esc(itemMoney(it))+' · ':'')+esc(appLabel(it))+'</span><span class="s">'+esc(dfmt(localDate(it.time)))+' '+esc(hhmm(it.time))+' · '+esc(it.reason)+'</span></span></div>'+
       '<div class="s skmsg">'+esc((it.title&&it.title!==it.originName?it.title+' — ':'')+it.text)+'</div>'+
-      '<div class="btns">'+(it.amount>0?'<button class="btn sm" data-act="skout" data-id="'+it.id+'">It’s a payment I made</button><button class="btn sm" data-act="skin" data-id="'+it.id+'">Money I received</button>':'')+'<button class="btn sm" data-act="skdrop" data-id="'+it.id+'">Dismiss</button></div></div>';}).join('<div style="height:8px"></div>')+
-    '<div class="btns"><button class="btn sm" data-act="skclear">Clear this list</button></div>';}
-function reviewBar(){var n=PAY.queue.length;if(!n)return '';
-  return '<button class="card rvbar" data-act="go" data-h="review"><span class="rvdot">'+n+'</span><span class="grow"><b>'+n+' transaction'+(n===1?'':'s')+' waiting in Notifications</b><span class="s" style="display:block">Spotted in your '+(NATIVE?'SMS and app notifications':'messages')+'. Tap to add them.</span></span><span class="s">›</span></button>';}
+      '<div class="btns">'+(it.amount>0?'<button class="btn sm" data-act="skout" data-id="'+it.id+'">Payment I made</button><button class="btn sm" data-act="skin" data-id="'+it.id+'">Money I received</button>':'')+'<button class="btn sm" data-act="skdrop" data-id="'+it.id+'">Dismiss</button></div></div>';}).join('<div style="height:8px"></div>')+
+    '<div class="btns"><button class="btn sm" data-act="skclear">Clear this list</button></div></details>';}
+function skippedToQueue(id,dir){var it=skippedById(id);if(!it||!(it.amount>0))return;
+  PAY.skipped=PAY.skipped.filter(function(q){return q!==it;});
+  var q=JSON.parse(JSON.stringify(it));q.dir=dir;delete q.reason;q.id='k'+q.id;addItems([q]);persist();}
+function reviewBar(){var n=PAY.queue.length,h='';
+  if(n)h+='<button class="card rvbar" data-act="go" data-h="review"><span class="grow"><b>'+n+' transaction'+(n===1?'':'s')+' waiting</b><span class="s" style="display:block">Found in your '+(NATIVE?'SMS and app notifications':'messages')+'. Review them in Inbox.</span></span><span class="s">›</span></button>';
+  if(backupDue()&&!(PAY.nagAt>Date.now()-7*864e5))h+='<div class="card nag"><span class="grow"><b>No backup yet</b><span class="s" style="display:block">'+(PAY.lastBackup?'Your last backup is over a month old.':'If this phone is lost, a backup file is the only way to get your data back.')+'</span></span><button class="btn sm" data-act="go" data-h="set-data">Back up</button><button class="linkbtn" data-act="nagoff">Later</button></div>';
+  return h;}
+function backupDue(){return (S.txns.length+S.income.length)>=5&&(!PAY.lastBackup||PAY.lastBackup<Date.now()-30*864e5);}
+
+/* =====================================================================================
+   Income
+   ===================================================================================== */
+var INCATS=[['salary','Salary'],['business','Business'],['freelance','Freelance'],['gift','Gift'],['refund','Refund'],['other','Other']];
+var INCAT={};INCATS.forEach(function(c){INCAT[c[0]]=c[1];});
+var incForm=null;
+function incById(id){return S.income.filter(function(x){return x.id===id;})[0]||null;}
+function moneySeg(cur){return '<div class="seg" style="margin:4px 0 12px"><button class="'+(cur==='me'?'on':'')+'" data-act="go" data-h="me">Spending</button><button class="'+(cur==='income'?'on':'')+'" data-act="go" data-h="income">Income</button></div>';}
+function incRows(month){return S.income.filter(function(x){return month==='all'||x.date.slice(0,7)===month;}).slice().sort(function(a,b){return a.date<b.date?1:a.date>b.date?-1:(b.ts||0)-(a.ts||0);});}
+function vIncome(){
+  var months={};months[today().slice(0,7)]=1;S.income.forEach(function(x){months[x.date.slice(0,7)]=1;});
+  var ml=Object.keys(months).sort().reverse();if(meMonth!=='all'&&!months[meMonth])meMonth=ml[0];
+  var rows=incRows(meMonth),total=rows.reduce(function(a,x){return a+x.amount;},0);
+  var spent=myRows(meMonth).reduce(function(a,r){return a+r.mine;},0),left=total-spent;
+  var h=moneySeg('income')+'<div class="chips scroll">'+ml.concat(['all']).map(function(m){return '<button class="chip'+(meMonth===m?' on':'')+'" data-act="mmonth" data-m="'+m+'">'+monthName(m)+'</button>';}).join('')+'</div>';
+  h+='<div class="card hero" style="margin-top:12px"><div class="s">Income · '+esc(monthName(meMonth))+'</div><div class="v">'+fmt(total)+'</div>'+
+    '<div class="s" style="margin-top:4px">Spent on yourself '+fmt(spent)+' · '+(left>=0?'left over ':'over by ')+'<b class="'+(left>=0?'pos':'neg')+'">'+fmt(left)+'</b></div>'+
+    '<div class="btns"><button class="btn pri" data-act="go" data-h="inc-new">Add income</button>'+(rows.length?'<button class="btn" data-act="incexport">Export to Excel</button>':'')+'</div></div>';
+  if(!rows.length)return h+'<div class="card empty" style="margin-top:12px">No income recorded for this period. Add your salary or other money you receive, or add it from Inbox when money arrives.</div>';
+  var byC={};rows.forEach(function(x){var c=x.cat||'other';if(!byC[c])byC[c]={v:0,label:esc(INCAT[c]||'Other')};byC[c].v+=x.amount;});
+  if(Object.keys(byC).length>1)h+='<h2>By type</h2>'+bars(byC,total);
+  h+='<h2>Received</h2>'+capped(rows,function(x){return '<button class="row" data-act="go" data-h="inc-'+x.id+'"><span class="av sq">'+initial(x.desc||INCAT[x.cat]||'I')+'</span><span class="grow"><span class="t">'+esc(x.desc||INCAT[x.cat]||'Income')+'</span><span class="s">'+dfmt(x.date)+' · '+esc(INCAT[x.cat]||'Other')+'</span></span><span class="amt pos">+'+fmt(x.amount)+'</span></button>';});
+  return h;}
+function newInc(){return{id:null,amount:'',desc:'',date:today(),cat:'',payRef:null};}
+function vIncForm(){
+  if(P.inc==='new'){if(!incForm||incForm.id)incForm=newInc();}
+  else{var x=incById(P.inc);if(!x){incForm=null;return vIncome();}if(!incForm||incForm.id!==x.id)incForm={id:x.id,amount:cStr(x.amount),desc:x.desc,date:x.date,cat:x.cat,payRef:null};}
+  var f=incForm,src=f.payRef?itemById(f.payRef):null;
+  var h='<div class="ftop"><span class="side"><button class="tlink" data-act="go" data-h="income">‹ Income</button></span><h3>'+(f.id?'Edit income':'New income')+'</h3><span class="side r">'+(f.id?'<button class="tlink danger" data-act="incdel">Delete</button>':'')+'</span></div>';
+  if(src)h+='<div class="card srcnote"><span class="s">Found in <b>'+esc(appLabel(src))+'</b>. Check the amount and where it came from.</span></div>';
+  h+='<div class="card hcard"><div class="amtrow"><span class="cur">'+esc(S.currency||'')+'</span><input class="big" data-i="amount" inputmode="decimal" placeholder="0" value="'+esc(f.amount)+'" aria-label="Amount"></div>';
+  h+='<input class="plain" data-i="desc" placeholder="Where from? e.g. Salary, Ahmed" value="'+esc(f.desc)+'" maxlength="80" aria-label="Where it came from">';
+  h+='<div class="meta"><input type="date" class="pill" data-i="date" value="'+esc(f.date)+'" aria-label="Date"></div></div>';
+  h+='<div class="sec"><div class="sl">Type</div><div class="chips scroll" id="incchips">'+incChips()+'</div></div><div style="height:84px"></div>';
+  h+='<div class="savebar"><div class="in"><button class="btn" data-act="go" data-h="income">Cancel</button><button class="btn pri" data-act="incsave">'+(f.id?'Save changes':'Save income')+'</button></div></div>';
+  return h;}
+function incChips(){return INCATS.map(function(c){return '<button class="chip'+(incForm&&incForm.cat===c[0]?' on':'')+'" data-act="icat" data-c="'+c[0]+'">'+c[1]+'</button>';}).join('');}
+function guessIncCat(s){s=String(s||'');return /salary|payroll|wages|stipend/i.test(s)?'salary':/refund|reversal|reversed|cashback/i.test(s)?'refund':'';}
+function startIncome(it){incForm={id:null,amount:cStr(it.amount),desc:cleanName(it.merchant).slice(0,80),date:localDate(it.time),cat:guessIncCat(it.text),payRef:it.id};go('inc-new');}
+function saveIncome(){var f=incForm;if(!f)return;var amt=toC(f.amount);if(!(amt>0)){toast('Enter an amount.');return;}
+  var old=f.id?incById(f.id):null,rec={id:f.id||uid(),amount:amt,desc:String(f.desc||'').trim().slice(0,80),cat:f.cat||'',date:f.date||today(),ts:old?old.ts:Date.now()};
+  if(old){rec.u=old.u;S.income[S.income.indexOf(old)]=rec;}else S.income.push(rec);
+  if(f.payRef)payDone(f.payRef,'income');
+  meMonth=rec.date.slice(0,7);incForm=null;commit();toast(old?'Income updated':'Income saved');go('income');}
+function exportIncome(){loadXLSX().then(function(X){var rows=incRows(meMonth).slice().reverse(),M=function(c){return Math.round(c)/100;};
+  var a=[['Date','From','Type','Amount']];rows.forEach(function(x){a.push([new Date(x.date+'T12:00:00'),x.desc||'',INCAT[x.cat]||'Other',M(x.amount)]);});
+  var n=a.length;a.push(['Total','','',{t:'n',v:M(rows.reduce(function(s,x){return s+x.amount;},0)),f:'SUM(D2:D'+n+')'}]);
+  var ws=X.utils.aoa_to_sheet(a,{cellDates:true});ws['!cols']=[{wch:12},{wch:28},{wch:14},{wch:13}];
+  for(var k in ws){if(k[0]==='!')continue;var c=ws[k];if(c.t==='n')c.z='#,##0.00';if(c.t==='d')c.z='dd mmm yyyy';}
+  var wb=X.utils.book_new();X.utils.book_append_sheet(wb,ws,'Income');
+  return saveFile('Income - '+monthName(meMonth)+'.xlsx',new Blob([X.write(wb,{bookType:'xlsx',type:'array'})]));},function(){toast('Couldn’t load the Excel tool.');});}
 
 /* native watcher status (Android) */
 var WS=null,BIO=null,APPS=null,APPSEL=null,APPQ='',SCANNING=false;
 var wsBusy=false;
 function loadWS(){if(!NATIVE||wsBusy)return Promise.resolve();wsBusy=true;
   return Promise.all([nat('PayWatch','status').catch(function(){return null;}),nat('Vault','available').catch(function(){return null;})]).then(function(r){wsBusy=false;WS=r[0];BIO=r[1];if((view==='settings'||view==='review')&&!modal)softRender();});}
-function onOff(on,txt){return '<span class="pill2 '+(on?'on':'')+'">'+(on?'✓ ':'')+esc(txt)+'</span>';}
+function onOff(on,txt){return '<span class="pill2 '+(on?'on':'')+'">'+esc(txt)+'</span>';}
 function detectSettings(){
-  var h='<h2>Payment detection</h2><div class="card">';
+  var h='';
   if(!NATIVE){
-    h+='<div class="note" style="margin-top:0">On iPhone, apps can’t read your SMS or other apps’ notifications, so a <b>Shortcuts automation</b> copies each bank SMS for you and shows a notification. Then open Finance and tap <b>Paste a bank SMS</b>.</div>'+
-      '<div class="btns"><button class="btn pri" data-act="pastesms">📋 Paste a bank SMS</button></div>'+
-      '<details class="rvmsg"><summary>Set up the iPhone automation (2 minutes)</summary><ol class="steps">'+
-      '<li>Open the <b>Shortcuts</b> app → <b>Automation</b> → <b>+</b> → <b>Message</b>.</li>'+
-      '<li>Tap <b>Message Contains</b> and type a word your bank uses, e.g. <b>debited</b>. (Make one automation per word if needed, e.g. also <b>spent</b> or <b>paid</b>.) Choose <b>Run Immediately</b>, then <b>Next</b>.</li>'+
-      '<li>Tap <b>New Blank Automation</b>. Add the action <b>Copy to Clipboard</b> and set it to <b>Shortcut Input</b> → <b>Content</b>.</li>'+
-      '<li>Add the action <b>Show Notification</b> with the text <b>Payment detected: open Finance and tap Paste</b>. Tap <b>Done</b>.</li>'+
-      '<li>When a bank SMS arrives you get that notification. Open Finance from your home screen, tap <b>Paste a bank SMS</b>, then <b>Add expense</b>.</li></ol>'+
-      '<div class="note">The message only goes to your clipboard and this app; nothing is sent anywhere.</div></details>';
-    return h+checkBox()+'</div>';}
-  if(!WS){loadWS();return h+'<div class="note" style="margin-top:0">Checking…</div></div>';}
-  h+='<div class="prow"><span class="grow"><span class="t">Notifications</span><span class="s">So the app can tell you about each payment</span></span>'+(WS.notify&&WS.notifyOn?onOff(true,'On'):'<button class="btn sm pri" data-act="wnotify">Allow</button>')+'</div>';
+    h+='<div class="card"><div class="note" style="margin-top:0">On iPhone, apps can’t read SMS or other apps’ notifications. A <b>Shortcuts automation</b> can copy each bank SMS and remind you; then open Finance and tap <b>Paste a bank SMS</b> in Inbox.</div>'+
+      '<details class="rvmsg"><summary>Set up the iPhone automation</summary><ol class="steps">'+
+      '<li>Open <b>Shortcuts</b> → <b>Automation</b> → <b>+</b> → <b>Message</b>.</li>'+
+      '<li><b>Message Contains</b>: a word your bank uses, e.g. <b>debited</b> (one automation per word if needed). Choose <b>Run Immediately</b> → <b>Next</b>.</li>'+
+      '<li><b>New Blank Automation</b> → add <b>Copy to Clipboard</b> (<b>Shortcut Input</b> → <b>Content</b>).</li>'+
+      '<li>Add <b>Show Notification</b>: <b>Payment detected: open Finance and tap Paste</b>. Tap <b>Done</b>.</li></ol>'+
+      '<div class="note">The message only goes to your clipboard and this app.</div></details></div>';
+    return h+'<h2>Test a message</h2><div class="card">'+checkBox()+'</div>';}
+  if(!WS){loadWS();return '<div class="card"><div class="note" style="margin-top:0">Checking…</div></div>';}
+  h+='<h2>Sources</h2><div class="card">';
   h+='<div class="prow"><span class="grow"><span class="t">Bank SMS</span><span class="s">'+(WS.sms&&WS.smsOn?'New bank SMS are checked as they arrive':'Read payment SMS from your bank')+'</span></span>'+(WS.sms&&WS.smsOn?'<button class="btn sm" data-act="wsmsoff">Turn off</button>':'<button class="btn sm pri" data-act="wsms">Turn on</button>')+'</div>';
-  h+='<div class="prow"><span class="grow"><span class="t">App notifications</span><span class="s">'+(WS.listener?(WS.apps.length?'Watching '+WS.apps.length+' app'+(WS.apps.length===1?'':'s'):'On, but no apps picked yet'):'Read payment alerts from apps you pick')+'</span></span>'+(WS.listener?onOff(true,'On'):'<button class="btn sm pri" data-act="wlistener">Turn on</button>')+'</div>';
-  h+='<div class="btns"><button class="btn" data-act="wapps">Choose apps to watch'+(WS.apps.length?' ('+WS.apps.length+')':'')+'</button></div>';
-  if(WS.listener)h+='<div class="note">'+(WS.lastAt?'Last notification read: <b>'+esc(WS.lastApp)+'</b>, '+esc(agoT(WS.lastAt))+'.':'No notification read from your watched apps yet. Make a small payment to test, or check the apps you picked.')+'</div>';
+  h+='<div class="prow"><span class="grow"><span class="t">App notifications</span><span class="s">'+(WS.listener?(WS.apps.length?'Watching '+WS.apps.length+' app'+(WS.apps.length===1?'':'s'):'On, but no apps picked yet'):'Read alerts from apps you pick')+'</span></span>'+(WS.listener?onOff(true,'On'):'<button class="btn sm pri" data-act="wlistener">Turn on</button>')+'</div>';
+  h+='<div class="btns"><button class="btn" data-act="wapps">Choose apps'+(WS.apps.length?' ('+WS.apps.length+')':'')+'</button></div>';
+  if(WS.listener)h+='<div class="note">'+(WS.lastAt?'Last notification read: <b>'+esc(WS.lastApp)+'</b>, '+esc(agoT(WS.lastAt))+'.':'Nothing read from your watched apps yet. Make a small payment to test.')+'</div>';
+  h+='</div><h2>Alerts and reliability</h2><div class="card">';
+  h+='<div class="prow"><span class="grow"><span class="t">Alerts</span><span class="s">A notification for each transaction found</span></span>'+(WS.notify&&WS.notifyOn?onOff(true,'On'):'<button class="btn sm pri" data-act="wnotify">Allow</button>')+'</div>';
   var batOk=WS.battery||WS.batteryDone;
-  h+='<div class="prow"><span class="grow"><span class="t">Keep detection running</span><span class="s">'+(WS.battery?'Android lets Finance run in the background':WS.batteryDone?'You’ve allowed background activity':'Some phones (Realme, OPPO, Xiaomi, Vivo…) stop apps to save battery. Tap <b>Allow</b> and choose <b>Allow</b> / <b>Don’t optimise</b>. If your phone has its own <b>Allow background activity</b> switch and it’s on, tap <b>I’ve done this</b>.')+'</span></span>'+(batOk?onOff(true,'OK'):'')+'</div>';
-  if(!WS.battery)h+='<div class="btns" style="margin-top:4px">'+(WS.batteryDone?'<button class="btn sm" data-act="wbattery">Open battery settings</button><button class="btn sm" data-act="wbatundo">Show the warning again</button>':'<button class="btn sm pri" data-act="wbattery">Allow</button><button class="btn sm" data-act="wbatdone">I’ve done this</button>')+'</div>';
-  h+=detectLog();
-  h+='<div class="sl" style="margin-top:16px">Find past payments in your SMS</div><div class="btns" style="margin-top:0">'+[7,30,90].map(function(d){return '<button class="btn sm" data-act="wscan" data-d="'+d+'"'+(SCANNING?' disabled':'')+'>'+(d===7?'Last week':'Last '+d+' days')+'</button>';}).join('')+'</div>';
-  h+='<div class="sl" style="margin-top:16px">Options</div><div class="chips"><button class="chip'+(WS.credits?' on':'')+'" data-act="wopt" data-o="credits">Also money received</button><button class="chip'+(WS.skipPersonal?' on':'')+'" data-act="wopt" data-o="skipPersonal">Skip SMS from phone numbers</button></div>';
-  h+='<details class="rvmsg"><summary>Can’t turn something on?</summary><div class="note">On Android 13 and newer, apps installed outside the Play Store need one extra step before they’re allowed to read SMS or notifications: open <b>App info</b> → the <b>⋮</b> menu (top right) → <b>Allow restricted settings</b>, then come back and tap Turn on again.</div><div class="btns"><button class="btn sm" data-act="wappinfo">Open App info</button></div>'+
-    '<div class="note">Android only lets an app see notifications as they arrive or still in your notification shade. Older notifications you’ve already cleared can’t be read, but past SMS can: use <b>Find past payments</b>.</div></details>';
-  return h+checkBox()+'</div>';}
+  h+='<div class="prow"><span class="grow"><span class="t">Keep running in background</span><span class="s">'+(WS.battery?'Android lets Finance run in the background':WS.batteryDone?'You’ve allowed background activity':'Some phones (Realme, OPPO, Xiaomi, Vivo) stop apps to save battery. Tap <b>Allow</b>; if your phone has its own <b>Allow background activity</b> switch and it’s on, tap <b>Already done</b>.')+'</span></span>'+(batOk?onOff(true,'OK'):'')+'</div>';
+  if(!WS.battery)h+='<div class="btns" style="margin-top:4px">'+(WS.batteryDone?'<button class="btn sm" data-act="wbattery">Battery settings</button><button class="btn sm" data-act="wbatundo">Show warning again</button>':'<button class="btn sm pri" data-act="wbattery">Allow</button><button class="btn sm" data-act="wbatdone">Already done</button>')+'</div>';
+  h+='</div><h2>Options</h2><div class="card">';
+  h+='<div class="prow"><span class="grow"><span class="t">Money received</span><span class="s">Suggest income and friends paying you back</span></span><button class="btn sm" data-act="wopt" data-o="credits">'+(WS.credits?'On':'Off')+'</button></div>';
+  h+='<div class="prow"><span class="grow"><span class="t">Skip SMS from phone numbers</span><span class="s">Messages from people, not banks</span></span><button class="btn sm" data-act="wopt" data-o="skipPersonal">'+(WS.skipPersonal?'On':'Off')+'</button></div>';
+  h+='<div class="sl" style="margin-top:14px">Find past transactions in your SMS</div><div class="btns" style="margin-top:0">'+[7,30,90].map(function(d){return '<button class="btn sm" data-act="wscan" data-d="'+d+'"'+(SCANNING?' disabled':'')+'>'+(d===7?'Last week':'Last '+d+' days')+'</button>';}).join('')+'</div>';
+  h+='</div><h2>Troubleshooting</h2><div class="card">'+detectLog()+
+    '<details class="rvmsg"><summary>Can’t turn something on?</summary><div class="note">On Android 13 and newer, apps installed outside the Play Store need one extra step: <b>App info</b> → <b>⋮</b> (top right) → <b>Allow restricted settings</b>, then try again.</div><div class="btns"><button class="btn sm" data-act="wappinfo">Open App info</button></div>'+
+    '<div class="note">Android lets an app see notifications as they arrive or while they’re still in the shade; ones you’d already cleared can’t be read. Past SMS can: use <b>Find past transactions</b>.</div></details>'+
+    '<div class="hr-line"></div>'+checkBox()+'</div>';
+  return h;}
 function detectLog(){var lg=(WS&&WS.log||[]).slice().reverse();
-  return '<details class="rvmsg"><summary>Detection log'+(lg.length?' ('+lg.length+')':'')+'</summary><div class="note">What happened with each message from your watched apps and bank SMS, newest first. No amounts or message text are kept here.</div>'+
+  return '<details class="rvmsg" style="margin-top:0"><summary>Detection log'+(lg.length?' · '+lg.length:'')+'</summary><div class="note">What happened with each message from your watched apps and bank SMS. No amounts or message text.</div>'+
     (lg.length?'<div class="list">'+lg.map(function(e){return '<div class="row" style="cursor:default"><span class="grow"><span class="t">'+esc(e.from||'')+'</span><span class="s">'+esc(e.what||'')+'</span></span><span class="s" style="white-space:nowrap">'+esc(agoT(Number(e.t)||0))+'</span></div>';}).join('')+'</div><div class="btns"><button class="btn sm" data-act="wlogclear">Clear log</button></div>'
-      :'<div class="empty">Nothing yet. Make a small payment to test.</div>')+'</details>';}
-function checkBox(){return '<div class="hr-line"></div><div class="sl">Check a message</div><textarea id="chkin" rows="3" placeholder="Paste a bank SMS or notification text to see what the app reads from it"></textarea><div class="btns"><button class="btn sm" data-act="chk">Check</button></div><div id="chkout" class="msg"></div>';}
+      :'<div class="empty">Nothing yet.</div>')+'</details>';}
+function checkBox(){return '<div class="sl">Test a message</div><textarea id="chkin" rows="3" placeholder="Paste a bank SMS or notification to see what the app reads from it"></textarea><div class="btns"><button class="btn sm" data-act="chk">Test</button></div><div id="chkout" class="msg"></div>';}
 function appsModal(){
   var q=APPQ.trim().toLowerCase(),sugg=/bank|pay|wallet|cash|card|upi|money|finance|jazz|easypaisa|hbl|meezan|ubl|mcb|alfalah|askari|faysal|habib|allied|sada|naya|konnect|zindigi|gpay|phonepe|paytm|bhim/i;
   var list=(APPS||[]).filter(function(a){return !q||a.name.toLowerCase().indexOf(q)>=0;});
   var top=list.filter(function(a){return sugg.test(a.name)||sugg.test(a.pkg);}),rest=list.filter(function(a){return top.indexOf(a)<0;});
-  function row(a){var on=APPSEL[a.pkg];return '<button class="row" data-act="wappt" data-pkg="'+esc(a.pkg)+'"><span class="grow"><span class="t">'+esc(a.name)+'</span><span class="s">'+esc(a.pkg)+'</span></span><span class="chk'+(on?' on':'')+'">'+(on?'✓':'')+'</span></button>';}
-  return (top.length?'<div class="sl" style="margin-top:10px">Looks like banks &amp; wallets</div><div class="list">'+top.map(row).join('')+'</div>':'')+
+  function row(a){var on=APPSEL[a.pkg];return '<button class="row" data-act="wappt" data-pkg="'+esc(a.pkg)+'"><span class="grow"><span class="t">'+esc(a.name)+'</span><span class="s">'+esc(a.pkg)+'</span></span><span class="chk'+(on?' on':'')+'">'+(on?IC.check:'')+'</span></button>';}
+  return (top.length?'<div class="sl" style="margin-top:10px">Banks and wallets</div><div class="list">'+top.map(row).join('')+'</div>':'')+
     (rest.length?'<div class="sl" style="margin-top:12px">All apps</div><div class="list">'+rest.map(row).join('')+'</div>':'')+(list.length?'':'<div class="empty">No app matches.</div>');}
 function openApps(){nat('PayWatch','listApps').then(function(r){APPS=(r&&r.apps)||[];APPSEL={};(WS&&WS.apps||[]).forEach(function(p){APPSEL[p]=true;});APPQ='';
   modal={title:'Apps to watch',body:'<div class="note" style="margin-top:0">Pick your bank and wallet apps. Only their notifications are read, and only on this phone.</div><input id="appq" placeholder="Search apps" autocomplete="off"><div id="applist" class="applist">'+appsModal()+'</div>',ok:'Save',fn:function(){
@@ -1026,12 +1151,13 @@ function pwModal(title,note,confirmIt,remember,fn){
 function shareOrSave(name,text,how){
   if(NATIVE){allowAway();var b=b64(TE.encode(text));return nat('Files',how==='save'?'save':'share',{name:name,mime:'application/json',b64:b}).then(function(){if(how==='save')toast('Saved');return true;},function(e){if(e&&e.code==='CANCELLED')return false;toast((e&&e.message)||'Couldn’t save the file.');return false;});}
   allowAway();return saveFile(name,new Blob([text],{type:'application/json'}),'application/json');}
+function syncData(){return{fmSync:1,at:Date.now(),data:S};}
 function sendSync(how){
-  function go2(pass){toast('Encrypting…');encFile('sync',{fmSync:1,at:Date.now(),data:S},pass).then(function(txt){return shareOrSave(stampName('sync'),txt,how);});}
+  function go2(pass){toast('Encrypting…');encFile('sync',syncData(),pass).then(function(txt){return shareOrSave(stampName('sync'),txt,how);});}
   if(PAY.syncPass){go2(PAY.syncPass);return;}
-  pwModal('Sync password','Your other device will need this password to open the file. Use the same one on every device.',true,true,function(p,rem){PAY.syncPass=rem?p:'';persist();go2(p);});}
-function saveBackupFile(how){pwModal('Backup password','The backup file is encrypted with this password. Without it, nobody (including you) can open the file, so write it down somewhere safe.',true,false,function(p){
-  toast('Encrypting…');encFile('backup',S,p).then(function(txt){return shareOrSave(stampName('backup'),txt,how);});});}
+  pwModal('Sync password','Your other device needs this password to open the file. Use the same one on every device.',true,true,function(p,rem){PAY.syncPass=rem?p:'';persist();go2(p);});}
+function saveBackupFile(how){pwModal('Backup password','The backup file is encrypted with this password. Without it nobody, including you, can open the file, so keep it somewhere safe.',true,false,function(p){
+  toast('Encrypting…');encFile('backup',S,p).then(function(txt){return shareOrSave(stampName('backup'),txt,how);}).then(function(ok){if(ok!==false){PAY.lastBackup=Date.now();persist();render();}});});}
 /* mode: 'sync' merges into what's here, 'backup' replaces it */
 function importText(txt,mode){var o=null;try{o=JSON.parse(String(txt).trim());}catch(e){}
   if(!o||typeof o!=='object'){toast('That isn’t a Finance file.');return;}
@@ -1041,7 +1167,6 @@ function importText(txt,mode){var o=null;try{o=JSON.parse(String(txt).trim());}c
     var tryPass=function(p,rem){toast('Decrypting…');decFile(o,p).then(function(d){if(mode==='sync'&&rem!==undefined){PAY.syncPass=rem?p:'';persist();}use(d);},function(){toast('Wrong password, or the file is damaged.');});};
     if(mode==='sync'&&PAY.syncPass&&o.kind==='sync'){decFile(o,PAY.syncPass).then(use,function(){pwModal('Password for this file','This file uses a different password from the one saved here.',false,true,tryPass);});return;}
     pwModal('Password for this file','Type the password the file was made with.',false,mode==='sync',tryPass);return;}
-  /* an unencrypted file from the original web app */
   ask('Open an unencrypted file?','This file isn’t encrypted. It probably comes from the original Finance Manager web app. '+(mode==='sync'?'Its data will be merged into this app.':'It will replace all data here.')+' Delete it from wherever you kept it afterwards.','Open',function(){use(o);});}
 function readFileInput(input,mode){var f=input.files&&input.files[0];if(!f)return;if(f.size>20*1024*1024){toast('That file is too big.');return;}
   var r=new FileReader();r.onload=function(){input.value='';importText(r.result,mode);};r.onerror=function(){toast('Couldn’t read that file.');};r.readAsText(f);}
@@ -1051,7 +1176,7 @@ function applyRemote(k,data,u,x){
   var kind=k.charAt(0),id=k.slice(2),m=recMap(),loc=m[k];
   var lu=loc?getU(k,loc):(S.dead[k]||0);
   if(u<=lu)return '';
-  var arr=kind==='f'?S.friends:kind==='t'?S.trackers:kind==='x'?S.txns:null;
+  var arr=kind==='f'?S.friends:kind==='t'?S.trackers:kind==='x'?S.txns:kind==='i'?S.income:null;
   if(kind==='c'){if(x)return '';S.currency=data.currency==null?'Rs':data.currency;S.cfgU=u;return 'updated';}
   if(!arr)return '';
   var i=-1;for(var n=0;n<arr.length;n++)if(arr[n].id===id){i=n;break;}
@@ -1063,7 +1188,7 @@ function mergeIn(raw0){
   d=migrate(d);
   var c={added:0,updated:0,deleted:0},tally=function(r){if(r)c[r]++;};
   var inc={};
-  d.friends.forEach(function(f){inc['f_'+f.id]=f;});d.trackers.forEach(function(t){inc['t_'+t.id]=t;});d.txns.forEach(function(x){inc['x_'+x.id]=x;});
+  d.friends.forEach(function(f){inc['f_'+f.id]=f;});d.trackers.forEach(function(t){inc['t_'+t.id]=t;});d.txns.forEach(function(x){inc['x_'+x.id]=x;});d.income.forEach(function(x){inc['i_'+x.id]=x;});
   Object.keys(inc).sort(function(p,q){return (p[0]==='x')-(q[0]==='x');}).forEach(function(k){var r=inc[k];tally(applyRemote(k,JSON.parse(bare(r)),r.u||1,false));});
   if(d.cfgU)applyRemote('c_cfg',{currency:d.currency},d.cfgU,false);
   for(var k in d.dead)tally(applyRemote(k,null,d.dead[k],true));
@@ -1073,51 +1198,90 @@ function mergeIn(raw0){
 function mergeReport(c){
   if(!c){toast('That isn’t a Finance Manager sync file.');return;}
   var n=c.added+c.updated+c.deleted;
-  toast(n?'Synced: '+[c.added?c.added+' new':'',c.updated?c.updated+' updated':'',c.deleted?c.deleted+' deleted':''].filter(Boolean).join(', '):'Already up to date — nothing new');
+  toast(n?'Synced: '+[c.added?c.added+' new':'',c.updated?c.updated+' updated':'',c.deleted?c.deleted+' deleted':''].filter(Boolean).join(', '):'Already up to date, nothing new');
   enter();render();}
 
 /* =====================================================================================
-   Settings screen
+   Settings: a short overview, each area on its own page
    ===================================================================================== */
+var LOCKS=[[0,'Right away'],[60,'1 min'],[300,'5 min'],[900,'15 min']];
+function lockLabel(v){var o=LOCKS.filter(function(x){return x[0]===v;})[0];return o?o[1].toLowerCase():'1 min';}
+function setRow(sub,title,summary,warn){return '<button class="row" data-act="go" data-h="set-'+sub+'"><span class="grow"><span class="t">'+title+'</span><span class="s'+(warn?' neg':'')+'">'+summary+'</span></span><span class="chev">'+IC.chev+'</span></button>';}
+function subHead(title){return '<button class="back" data-act="go" data-h="settings">‹ Settings</button><div class="title"><h3>'+title+'</h3></div>';}
 function vSettings(){
-  var pr=prefs(),la=pr.lockAfter;
-  var h='<h2>Security</h2><div class="card"><div class="note" style="margin-top:0">🔒 Your data is encrypted (AES-256) and saved <b>only on this device</b>. There is no account and no server, and nothing is sent online.</div>';
-  if(NATIVE){if(!BIO)loadWS();else if(BIO.available||V.bio)h+='<div class="prow"><span class="grow"><span class="t">Fingerprint unlock</span><span class="s">'+(V.bio?'On':'Unlock with your fingerprint instead of typing your PIN')+'</span></span>'+(V.bio?'<button class="btn sm" data-act="biooff">Turn off</button>':'<button class="btn sm pri" data-act="bioon">Turn on</button>')+'</div>';}
-  h+='<div class="sl" style="margin-top:12px">Lock the app when it’s been in the background for</div><div class="seg">'+[[0,'Right away'],[60,'1 min'],[300,'5 min'],[900,'15 min']].map(function(o){return '<button class="'+(la===o[0]?'on':'')+'" data-act="lockafter" data-v="'+o[0]+'">'+o[1]+'</button>';}).join('')+'</div>';
-  h+='<div class="btns"><button class="btn" data-act="chpin">Change PIN</button><button class="btn" data-act="locknow">Lock now</button></div></div>';
-  h+=detectSettings();
-  h+='<h2>Sync with your other devices</h2><div class="card"><div class="note" style="margin-top:0">Send an <b>encrypted sync file</b> to yourself (WhatsApp, email, Drive…) and open it in Finance on your other phone or PC. It <b>merges</b>: new things on either side are kept, and the later edit wins. Only someone with your sync password can open it.</div>'+
+  var sub=P.sub,pr=prefs();
+  if(sub==='security')return subHead('Security')+secSettings(pr);
+  if(sub==='detect')return subHead('Transaction detection')+detectSettings();
+  if(sub==='data')return subHead('Sync and backup')+dataSettings();
+  if(sub==='general')return subHead('General')+generalSettings();
+  if(sub==='about')return subHead('About and privacy')+aboutPage();
+  if(NATIVE&&!WS)loadWS();
+  var det=!NATIVE?'Paste bank SMS (iPhone)':!WS?'…':[(WS.sms&&WS.smsOn)?'Bank SMS':'',WS.listener&&WS.apps.length?WS.apps.length+' app'+(WS.apps.length===1?'':'s'):''].filter(Boolean).join(' · ')||'Off';
+  var bk=PAY.lastBackup?'Last backup '+agoT(PAY.lastBackup):'No backup yet';
+  var h='<div class="title"><h3>Settings</h3></div><div class="list">'+
+    setRow('security','Security',(V.bio&&NATIVE?'Fingerprint · ':'')+(V.kind==='pin'?'PIN':'Passphrase')+' · '+(pr.lockAfter===0?'locks right away':'locks after '+lockLabel(pr.lockAfter)))+
+    setRow('detect','Transaction detection',esc(det),NATIVE&&WS&&det==='Off')+
+    setRow('data','Sync and backup',esc(bk),backupDue())+
+    setRow('general','General','Currency '+esc(S.currency||'none')+' · '+({auto:'automatic theme',light:'light theme',dark:'dark theme'}[theme]||'automatic theme'))+
+    setRow('about','About and privacy','What is stored and how it’s protected')+'</div>';
+  h+='<div class="btns" style="margin-top:28px"><button class="btn danger full" data-act="erase">Erase all data</button></div>';
+  h+='<div class="note" style="text-align:center">Finance '+(NATIVE?'for Android':'web app')+' · version '+(APP_VERSION||1)+'</div>';
+  return h;}
+function secSettings(pr){var la=pr.lockAfter,h='<div class="card">';
+  if(NATIVE){if(!BIO){loadWS();h+='<div class="note" style="margin-top:0">Checking…</div>';}
+    else if(BIO.available||V.bio)h+='<div class="prow" style="border-top:0"><span class="grow"><span class="t">Fingerprint unlock</span><span class="s">'+(V.bio?'On':'Unlock with your fingerprint; your PIN always works too')+'</span></span>'+(V.bio?'<button class="btn sm" data-act="biooff">Turn off</button>':'<button class="btn sm pri" data-act="bioon">Turn on</button>')+'</div>';}
+  h+='<div class="prow"><span class="grow"><span class="t">'+(V.kind==='pin'?'PIN':'Passphrase')+'</span><span class="s">Needed to open the app and to decrypt your data</span></span><button class="btn sm" data-act="chpin">Change</button></div>';
+  h+='<div class="sl" style="margin-top:14px">Lock after the app has been in the background</div><div class="seg">'+LOCKS.map(function(o){return '<button class="'+(la===o[0]?'on':'')+'" data-act="lockafter" data-v="'+o[0]+'">'+o[1]+'</button>';}).join('')+'</div>';
+  h+='<div class="btns"><button class="btn" data-act="locknow">Lock now</button></div></div>';
+  h+='<div class="note">After 5 wrong tries the app makes you wait, twice as long after each further wrong try. '+(NATIVE?'Screenshots and screen recording of the app are blocked, and the recent-apps preview is hidden.':'')+'</div>';
+  return h;}
+function dataSettings(){
+  var h='<h2>Sync with your other devices</h2><div class="card"><div class="note" style="margin-top:0">Send an encrypted sync file to yourself (WhatsApp, email, Drive) and open it in Finance on your other phone or PC. It merges: new things on either side are kept and the later edit wins.</div>'+
     '<div class="btns">'+(NATIVE?'<button class="btn pri" data-act="syncsend" data-how="share">Share sync file</button><button class="btn" data-act="syncsend" data-how="save">Save to phone</button>':'<button class="btn pri" data-act="syncsend">Send sync file</button>')+'</div>'+
     '<div class="btns"><label class="btn" style="position:relative;overflow:hidden">Open sync file<input type="file" id="syncfile" accept=".json,application/json,text/plain,*/*" style="position:absolute;inset:0;opacity:0;cursor:pointer"></label></div>'+
-    (PAY.syncPass?'<div class="note">Sync password saved on this phone · <button class="linkbtn" data-act="forgetpw">forget it</button></div>':'')+'</div>';
-  h+='<h2>Appearance on this device</h2><div class="card"><div class="seg">'+[['auto','Automatic'],['light','Light'],['dark','Dark']].map(function(t){return '<button class="'+(theme===t[0]?'on':'')+'" data-act="themeset" data-t="'+t[0]+'">'+t[1]+'</button>';}).join('')+'</div><div class="note">Automatic follows your phone’s dark mode setting.</div></div>';
-  h+='<h2>Currency</h2><div class="card"><label class="f" style="margin-top:0">Symbol shown before amounts</label><input data-f="cur" value="'+esc(S.currency)+'" maxlength="5"></div>';
-  h+='<h2>Backup</h2><div class="card"><div class="note" style="margin-top:0">The app keeps its last few saves on this phone automatically. If the phone is lost or the app is deleted, a <b>backup file</b> is the only way back, so save one now and then. Restoring <b>replaces</b> everything here.</div>'+
+    (PAY.syncPass?'<div class="note">Sync password saved on this phone · <button class="linkbtn" data-act="forgetpw">Forget it</button></div>':'')+'</div>';
+  h+='<h2>Backup</h2><div class="card"><div class="prow" style="border-top:0"><span class="grow"><span class="t">Last backup file</span><span class="s'+(backupDue()?' neg':'')+'">'+(PAY.lastBackup?esc(agoT(PAY.lastBackup)):'Never')+'</span></span></div>'+
+    '<div class="note">The app also keeps its last 5 saves on this phone. If the phone is lost or the app is deleted, a backup file is the only way back. Restoring replaces everything here.</div>'+
     '<div class="btns">'+(NATIVE?'<button class="btn pri" data-act="backupfile" data-how="save">Save backup file</button><button class="btn" data-act="backupfile" data-how="share">Share</button>':'<button class="btn pri" data-act="backupfile">Save backup file</button>')+'</div>'+
     '<div class="btns"><label class="btn" style="position:relative;overflow:hidden">Restore from a backup file<input type="file" id="restorefile" accept=".json,application/json,text/plain,*/*" style="position:absolute;inset:0;opacity:0;cursor:pointer"></label></div>'+
     '<div class="note">Also opens backups and sync files from the original Finance Manager web app.</div></div>';
-  h+='<h2>Danger zone</h2><div class="card"><button class="btn danger full" data-act="erase">Erase all data</button></div>';
-  h+='<div class="note">'+S.trackers.length+' trackers · '+S.friends.length+' friends · '+S.txns.length+' transactions · '+(NATIVE?'Android app':'web app')+' v'+(APP_VERSION||1)+'</div>';
   return h;}
+function generalSettings(){
+  return '<h2>Appearance on this device</h2><div class="card"><div class="seg">'+[['auto','Automatic'],['light','Light'],['dark','Dark']].map(function(t){return '<button class="'+(theme===t[0]?'on':'')+'" data-act="themeset" data-t="'+t[0]+'">'+t[1]+'</button>';}).join('')+'</div><div class="note">Automatic follows your phone’s dark mode.</div></div>'+
+    '<h2>Currency</h2><div class="card"><label class="f" style="margin-top:0">Shown before amounts</label><input data-f="cur" value="'+esc(S.currency)+'" maxlength="5"></div>';}
+function aboutPage(){
+  var n=S.txns.length,i=S.income.length;
+  return '<div class="card about"><p><b>Where your data is.</b> Only on this '+(NATIVE?'phone':'device, in this browser')+'. There is no account and no server, and the app never sends your data anywhere.</p>'+
+    '<p><b>How it’s protected.</b> Everything is encrypted with AES-256. The key is locked by your '+(V.kind==='pin'?'PIN':'passphrase')+(NATIVE?' and, if you turn it on, by your fingerprint through the phone’s secure hardware':'')+'. Each save is checked when it’s read back, and a damaged or altered save is refused.</p>'+
+    (NATIVE?'<p><b>Detected transactions.</b> Until you open the app they wait in an encrypted queue on the phone. Messages are only read from the apps you choose and from bank SMS. Message text is deleted once you’ve added or ignored a transaction; the 7-day Inbox history keeps only app, name, amount and what you did.</p>'+
+      '<p><b>Permissions.</b> SMS (to read bank messages), notification access (only apps you pick), notifications (to alert you), fingerprint, and background running. Android backup of this app is off; use an encrypted backup file instead.</p>':'')+
+    '<p><b>If you forget your '+(V.kind==='pin'?'PIN':'passphrase')+'</b>, the data can’t be recovered. Keep a backup file and remember its password.</p></div>'+
+    '<div class="note">'+S.trackers.length+' trackers · '+S.friends.length+' friends · '+n+' transaction'+(n===1?'':'s')+' · '+i+' income record'+(i===1?'':'s')+'</div>';}
 
 function payAct(a,el,id){var it;
   switch(a){
   case 'rvadd':it=itemById(id);if(it)pickTracker(it);return true;
   case 'rvto':it=itemById(id);modal=null;if(it)startFromItem(it,el.dataset.t);return true;
   case 'rvnewt':it=itemById(id);prompt2('New tracker','','Create',function(v){var t={id:uid(),name:v,ts:Date.now(),archived:false};S.trackers.push(t);commit();modal=null;if(it)startFromItem(it,t.id);},'e.g. Everyday spending');return true;
+  case 'rvinc':it=itemById(id);if(it)startIncome(it);return true;
   case 'rvpaid':it=itemById(id);if(it)pickFriendPaid(it);return true;
   case 'rvfriend':it=itemById(id);if(it)friendPaid(it,el.dataset.f);return true;
-  case 'rvdrop':payDone(id);persist();toast('Dismissed');render();return true;
-  case 'rvclear':ask('Dismiss all '+PAY.queue.length+'?','They’re removed from the list. Nothing else changes.','Dismiss all',function(){PAY.queue=[];persist();});return true;
+  case 'rvdrop':payDone(id,'ignored');persist();toast('Ignored');render();return true;
+  case 'rvclear':ask('Ignore all '+PAY.queue.length+'?','They move to Last 7 days as ignored. Nothing else changes.','Ignore all',function(){PAY.queue.slice().forEach(function(q){payDone(q.id,'ignored');});persist();});return true;
+  case 'nagoff':PAY.nagAt=Date.now();persist();render();return true;
+  case 'icat':if(incForm){incForm.cat=incForm.cat===el.dataset.c?'':el.dataset.c;var ic=document.getElementById('incchips');if(ic)ic.innerHTML=incChips();}return true;
+  case 'incsave':saveIncome();return true;
+  case 'incdel':var x=incForm&&incById(incForm.id);if(x)ask('Delete this income?','This can’t be undone.','Delete',function(){S.income=S.income.filter(function(y){return y!==x;});incForm=null;commit();go('income');},true);return true;
+  case 'incexport':exportIncome();return true;
   case 'pastesms':pasteSms();return true;
   case 'chk':var tx=(document.getElementById('chkin')||{}).value||'',r=parsePayment(tx),o=document.getElementById('chkout');
     if(!o)return true;
-    if(r.amount<0){o.className='msg neg';o.textContent=P_OTP.test(tx)?'Looks like a one-time code: ignored.':'No payment amount found.';return true;}
-    o.className='msg';o.innerHTML='<b>'+esc((r.currency?r.currency.toUpperCase().replace('RS','Rs')+' ':'')+num(r.amount))+'</b> · '+(r.dir==='debit'?'payment out':r.dir==='credit'?'money received':'direction unclear (ignored)')+(r.merchant?' · '+esc(r.merchant):'')+
-      (r.dir!=='unknown'?' <button class="linkbtn" data-act="chkadd">Add to review</button>':'');return true;
-  case 'chkadd':var t2=(document.getElementById('chkin')||{}).value||'';if(addFromText(t2,'Checked message'))go('review');return true;
+    if(r.amount<0){o.className='msg neg';o.textContent=r.otp?'Looks like a one-time code: ignored.':'No amount found.';return true;}
+    o.className='msg';o.innerHTML='<b>'+esc((r.currency?r.currency.toUpperCase().replace('RS','Rs')+' ':'')+num(r.amount))+'</b> · '+(r.dir==='debit'?'money out':r.dir==='credit'?'money in':'direction unclear')+(r.merchant?' · '+esc(cleanName(r.merchant)):'')+
+      (r.dir!=='unknown'?' · <button class="linkbtn" data-act="chkadd">Add to Inbox</button>':'');return true;
+  case 'chkadd':var t2=(document.getElementById('chkin')||{}).value||'';if(addFromText(t2,'Tested message'))go('review');return true;
   case 'wnotify':nat('PayWatch','requestNotify').then(function(s){WS=s;render();});return true;
-  case 'wsms':nat('PayWatch','requestSms').then(function(s){WS=s;if(!s.sms)toast('SMS permission is off. If Android won’t let you, see “Can’t turn something on?” below.');render();},function(){toast('Couldn’t ask for SMS permission.');});return true;
+  case 'wsms':nat('PayWatch','requestSms').then(function(s){WS=s;if(!s.sms)toast('SMS permission is off. See “Can’t turn something on?” below.');render();},function(){toast('Couldn’t ask for SMS permission.');});return true;
   case 'wsmsoff':nat('PayWatch','setOptions',{smsOn:false}).then(function(s){WS=s;render();});return true;
   case 'wlistener':allowAway();nat('PayWatch','openListenerSettings');toast('Find Finance in the list and switch it on');return true;
   case 'wappinfo':allowAway();nat('PayWatch','openAppInfo');return true;
@@ -1127,13 +1291,13 @@ function payAct(a,el,id){var it;
   case 'wlogclear':nat('PayWatch','clearLog').then(function(s){WS=s;render();});return true;
   case 'skout':skippedToQueue(id,'debit');toast('Moved to Waiting for you');render();return true;
   case 'skin':skippedToQueue(id,'credit');toast('Moved to Waiting for you');render();return true;
-  case 'skdrop':PAY.skipped=PAY.skipped.filter(function(q){return q.id!==id;});persist();render();return true;
+  case 'skdrop':it=skippedById(id);PAY.skipped=PAY.skipped.filter(function(q){return q.id!==id;});if(it)histAdd(it,'ignored');persist();render();return true;
   case 'skclear':PAY.skipped=[];persist();render();return true;
   case 'wapps':openApps();return true;
   case 'wappt':var pk=el.dataset.pkg;APPSEL[pk]=!APPSEL[pk];var al=document.getElementById('applist');if(al){var y=al.scrollTop;al.innerHTML=appsModal();al.scrollTop=y;}return true;
   case 'wopt':var on={};on[el.dataset.o]=!WS[el.dataset.o];nat('PayWatch','setOptions',on).then(function(s){WS=s;render();});return true;
-  case 'wscan':SCANNING=true;render();nat('PayWatch','scanSms',{days:Number(el.dataset.d)}).then(function(r){SCANNING=false;var n=addItems(r.items),all=(r.items||[]).length;
-      toast(all?'Found '+all+' payment'+(all===1?'':'s')+(n<all?', '+n+' new':'')+'.':'No payments found in that period.');if(n)go('review');else render();},
+  case 'wscan':SCANNING=true;render();nat('PayWatch','scanSms',{days:Number(el.dataset.d)}).then(function(r){SCANNING=false;var n=addItems(r.items),all=(r.items||[]).length;if(n)persist();
+      toast(all?'Found '+all+' transaction'+(all===1?'':'s')+(n<all?', '+n+' new':'')+'.':'Nothing found in that period.');if(n)go('review');else render();},
     function(e){SCANNING=false;toast(e&&e.code==='NO_PERMISSION'?'Turn on Bank SMS first.':'Couldn’t read your SMS.');render();});return true;
   case 'bioon':enableBio().then(function(){toast('Fingerprint unlock is on');render();},function(e){if(!(e&&e.code==='CANCELLED'))toast((e&&e.message)||'Couldn’t turn it on.');});return true;
   case 'biooff':disableBio().then(function(){toast('Fingerprint unlock is off');render();});return true;
@@ -1148,34 +1312,36 @@ function payAct(a,el,id){var it;
   }
   return false;}
 function addFromText(text,originName){var r=parsePayment(text);
-  if(r.amount<0||r.dir==='unknown'){toast(r.amount<0?'No payment amount found in that text.':'Couldn’t tell if money went out or came in.');return false;}
+  if(r.amount<0||r.dir==='unknown'){toast(r.amount<0?'No amount found in that text.':'Couldn’t tell if money went out or came in.');return false;}
   var n=addItems([{id:'p'+Date.now().toString(36),src:'paste',origin:'paste',originName:originName,title:'',text:String(text).slice(0,2000),time:Date.now(),amount:r.amount,currency:r.currency,dir:r.dir,merchant:r.merchant}]);
-  if(!n){toast('Already in your list.');return true;}return true;}
+  if(!n){toast('Already in your Inbox.');return true;}persist();return true;}
 function pasteSms(){
   if(!navigator.clipboard||!navigator.clipboard.readText){pasteManual();return;}
   navigator.clipboard.readText().then(function(t){if(!t||!t.trim()){toast('The clipboard is empty.');return;}if(addFromText(t,'Bank SMS'))go('review');},pasteManual);}
 function pasteManual(){modal={title:'Paste the bank SMS',body:'<textarea id="m-sms" rows="5" placeholder="Long-press here and tap Paste"></textarea>',ok:'Add',fn:function(){var t=(document.getElementById('m-sms')||{}).value||'';if(t.trim()&&addFromText(t,'Bank SMS'))go('review');}};render();}
 
-function eraseAll(){ask('Erase everything?','All trackers, friends, transactions and settings in this app are deleted from this device, along with your PIN. This can’t be undone.','Erase',function(){
-  wipeAll().then(function(){location.reload();});},true);}
+/* erasing everything needs the word ERASE typed, so it can't happen by a mistaken tap */
+function eraseAll(){modal={title:'Erase all data?',danger:true,body:'<div class="s">All trackers, friends, transactions, income and settings are deleted from this device, along with your PIN. This can’t be undone. Type <b>ERASE</b> to confirm.</div><input id="m-erase" autocomplete="off" autocapitalize="characters" style="margin-top:10px">',ok:'Erase',fn:function(){
+  if(((document.getElementById('m-erase')||{}).value||'').trim().toUpperCase()!=='ERASE'){toast('Type ERASE to confirm.');return;}
+  wipeAll().then(function(){location.reload();});}};render();}
 
-/* native events: a payment notification was tapped */
-function openPending(id){var it=itemById(id);if(!it){go('review');return;}
-  var act=activeTrackers();if(it.dir!=='credit'&&act.length===1){startFromItem(it,act[0].id);return;}
-  go('rv-'+id);}
+/* native events: a payment notification was tapped (handled after unlock if the app was locked) */
 if(NATIVE){
-  try{window.Capacitor.addListener('PayWatch','pendingTap',function(d){var id=d&&d.id;pullPending().then(function(){if(id)openPending(String(id));});});}catch(e){}
-  pullPending();
-  document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'){pullPending();WS=null;if(view==='settings'||view==='review')loadWS();}});
+  try{window.Capacitor.addListener('PayWatch','pendingTap',function(){openTapped();});}catch(e){}
+  openTapped();
+  document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'&&!LOCKING){openTapped();WS=null;if(view==='settings'||view==='review')loadWS();}});
 }
-root.addEventListener('input',function(e){if(e.target.id==='appq'){APPQ=e.target.value;var al=document.getElementById('applist');if(al)al.innerHTML=appsModal();}});
-onSaveError=function(e){toast(/quota|full/i.test(String(e&&(e.name+e.message)))?'Phone storage is full — couldn’t save.':'Couldn’t save your last change. Try again.');};
+root.addEventListener('input',function(e){var t=e.target;
+  if(t.id==='appq'){APPQ=t.value;var al=document.getElementById('applist');if(al)al.innerHTML=appsModal();}
+  if(t.dataset&&t.dataset.i&&incForm){incForm[t.dataset.i]=t.value;if(t.dataset.i==='amount')fitAmt();}});
+onSaveError=function(e){toast(/quota|full/i.test(String(e&&(e.name+e.message)))?'Phone storage is full, couldn’t save.':'Couldn’t save your last change. Try again.');};
+pruneHist();
 if(B0.notice)setTimeout(function(){modal={title:'Restored from backup',body:'<div class="s">'+esc(B0.notice)+'</div>'};render();},200);
 
 enter();render();
 /* ---------- automatic app updates ---------- */
-var APP_VERSION=3,updReady=false,swReg=null;
-function busy(){return view==='add'||view==='edit'||!!modal||!!payForm;}
+var APP_VERSION=4,updReady=false,swReg=null;
+function busy(){return view==='add'||view==='edit'||view==='incform'||!!modal||!!payForm;}
 var updTarget=0;
 function applyUpdate(target){updTarget=target||updTarget;
   /* don't loop: if we already reloaded for this version in the last 15 minutes and still got the old one, wait */
