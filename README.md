@@ -1,6 +1,6 @@
 # Finance Manager
 
-> **Phone and computer versions:** see [mobile/README.md](mobile/README.md) for the Android app (detects payments from bank SMS and app notifications), the iPhone web app, encrypted storage, automatic backup and Google Drive sync. See [desktop/README.md](desktop/README.md) for the Windows app, which syncs with the phone through Drive.
+> **Phone and computer versions:** see [mobile/README.md](mobile/README.md) for the Android app (detects payments from bank SMS and app notifications), the iPhone web app, encrypted storage, and the Excel file in Google Drive that keeps your phone and computer in step. See [desktop/README.md](desktop/README.md) for the Windows app (and publishing it to the Microsoft Store), and [PRIVACY.md](PRIVACY.md).
 
 Offline expense-splitting app (installable web app). Live at https://wildcard-001.github.io/Finance-Manager/
 

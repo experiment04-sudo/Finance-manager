@@ -1,6 +1,7 @@
 'use strict';
 /* Finance for Windows: the same app as on the phone (www/), in a locked-down window. */
-const { app, BrowserWindow, protocol, net, ipcMain, shell, safeStorage, dialog, Menu, session } = require('electron');
+const { app, BrowserWindow, protocol, net, ipcMain, dialog, Menu, session } = require('electron');
+const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const { createCloud } = require('./cloud');
@@ -61,35 +62,34 @@ app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
-  /* test runs on Linux machines without a keyring only; never in the installed app */
-  if (!app.isPackaged && process.env.FM_TEST === '1' && process.platform === 'linux' && safeStorage.setUsePlainTextEncryption) safeStorage.setUsePlainTextEncryption(true);
   serve();
   lockDown();
-  const enc = {
-    available: () => safeStorage.isEncryptionAvailable(),
-    encrypt: s => safeStorage.encryptString(String(s)).toString('base64'),
-    decrypt: b => safeStorage.decryptString(Buffer.from(String(b), 'base64'))
+  /* Google Drive for desktop shows Drive as a drive letter (usually G:) with a "My Drive" folder */
+  const driveDir = () => {
+    if (process.platform !== 'win32') return null;
+    for (const l of 'GHIJKLMNOPQRSTUVWXYZDEF') { const d = l + ':\\My Drive'; try { if (fs.existsSync(d)) return d; } catch (e) {} }
+    return null;
   };
+  const filters = [{ name: 'Excel', extensions: ['xlsx'] }];
   cloud = createCloud({
     dir: app.getPath('userData'),
-    fetch: (url, opts) => net.fetch(url, opts),
-    openExternal: url => shell.openExternal(url),
-    pickFolder: async () => {
-      const r = await dialog.showOpenDialog(win, { title: 'Folder for the backup file', defaultPath: app.getPath('documents'), properties: ['openDirectory', 'createDirectory'] });
+    driveDir,
+    pickSave: async start => {
+      const r = await dialog.showSaveDialog(win, { title: 'Make the Finance Excel file', defaultPath: path.join(start || app.getPath('documents'), 'Finance.xlsx'), filters });
+      return r.canceled ? null : r.filePath;
+    },
+    pickOpen: async start => {
+      const r = await dialog.showOpenDialog(win, { title: 'Choose the Finance Excel file', defaultPath: start || app.getPath('documents'), filters, properties: ['openFile'] });
       return r.canceled ? null : r.filePaths[0];
     },
-    protect: enc,
-    now: () => Date.now()
+    onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('file-changed'); }
   });
-  /* the window can only call the listed backup/Drive methods, and only from the app's own page */
+  /* the window can only call the listed Excel-file methods, and only from the app's own page */
   ipcMain.handle('cloud', async (ev, m, o) => {
     if (!ev.senderFrame || !String(ev.senderFrame.url).startsWith(ORIGIN + '/')) return { err: { code: 'BAD', message: 'Not allowed' } };
     try { return { ok: await cloud.call(String(m), o) }; }
     catch (e) { return { err: { code: e.code || 'ERROR', message: String(e.message || e) } }; }
   });
-  /* uploads that waited for the internet */
-  setInterval(() => cloud.flush().catch(() => {}), 60000);
-  setTimeout(() => cloud.flush().catch(() => {}), 5000);
   createWindow();
 });
 

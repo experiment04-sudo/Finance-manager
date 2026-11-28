@@ -42,28 +42,19 @@ The **Money** tab has **Spending** (your share of expenses, as before) and **Inc
 - **Money in** ("Ali sent you PKR 500", credits, refunds) is suggested too, as income or a friend paying you back. Turn off *Money received* to skip it; it then appears under *Not added automatically*.
 - The same payment arriving by SMS **and** from the bank app is marked *maybe a repeat*. One that matches an expense you already added on the same day is marked *maybe already added*.
 
-## Automatic backup and Google Drive (phone and computer)
+## Excel file in Google Drive (phone and computer)
 
-**Settings → Sync and backup → Automatic backup.**
+**Settings → Sync and backup → Excel file in Google Drive.**
 
-1. **Backup password.** Set it once. It must be at least 10 characters and not your PIN. Everything below is encrypted with it before it leaves the app. You need it on a new phone and on your computer, so write it down. If you forget it, the backups can't be opened.
-2. **Backup file on this phone.** Tap **Choose folder** and pick a folder, for example *Documents*. The app then rewrites `Finance Manager backup.fmb` there after every change. It's encrypted, so it's safe in any folder. After reinstalling the app or on a new phone, choose the same folder again (copy the file over first if it's a new phone). The app finds the backup, asks for its password and brings everything back.
-3. **Google Drive.** Tap **Connect**. Uploads happen as soon as there's internet, even if the app is closed. Your Windows app opens the same file, and the two stay in step: new things on either side are kept, the later edit wins, and deletions carry over. If both devices changed something, the app merges before it uploads, so nothing is overwritten.
+- **Phone, first time:** tap **Make a new file**. In Android's file screen, tap ☰ (or the folder name), choose **Drive**, pick a folder and tap **Save**. The Google Drive app has to be installed and signed in; it uploads the file. After every change the app updates `Finance.xlsx`.
+- **Computer:** install *Google Drive for desktop* (your Drive appears as the G: drive). In the Finance Windows app choose **Use an existing file** and pick `G:\My Drive\…\Finance.xlsx`.
+- **What's in it:** Summary (this month's income, spending, what's left, who owes what), Expenses, Income, Paid back, Trackers and Friends. Open it in Excel or Google Sheets any time.
+- **How both devices stay in step:** before writing, the app reads the file and merges in anything the other device added. New things on both sides are kept, the later edit wins, and deletions carry over. A hidden sheet named `_sync` holds the exact records. Don't edit it; if it's damaged, the app refuses to use the file rather than overwrite it.
+- **Edits you make in Excel aren't read back.** The file is for viewing, printing and sharing. Make changes in the app.
+- **Not encrypted:** anyone who can open your Google Drive can read the file. Turn on 2-step verification for your Google account. The data inside the app stays encrypted with your PIN.
 
-### One-time Google setup (about 10 minutes, free)
-Google has to know the app before it can use your Drive, and only you can register it, in your own Google account. In the app, **Set up Google first** walks you through it, with a button that opens each Google page:
-
-1. **Create a project** named *Finance* (console.cloud.google.com/projectcreate).
-2. **Enable the Google Drive API** for it.
-3. **Google Auth Platform → Get started**: app name *Finance*, your email, Audience *External*.
-4. **Audience → Publish app → Confirm.** Without this, Google disconnects you every 7 days. The app only asks for `drive.file` (only files it created itself), so Google doesn't need to review it.
-5. **Clients → Create client**:
-   - Phone: type **Android**, package `com.financemanager.mobile`, and this SHA-1 (the app shows it with a Copy button): `B2:84:96:63:A6:C4:52:51:21:96:F2:C2:A6:55:50:26:77:55:DF:9F`
-   - Computer: type **Desktop app**. Paste the Client ID and Client secret into the Windows app's setup page.
-
-Then tap **Connect** and pick your Google account.
-
-**What Google sees:** one file named *Finance Manager sync.fmb* of random-looking bytes, plus its size and when it changed. Google can't read your data, and the app can't see anything else in your Drive. You can remove its access any time at myaccount.google.com → Security → Third-party connections.
+### Forgot your PIN?
+On the lock screen tap **Forgot PIN?** → **Choose the Excel file** and pick it from Drive (opening Drive needs your Google login). Then choose a new PIN and everything comes back from the file. Nothing is deleted until you've confirmed the new PIN, so backing out changes nothing. Anything added after the file was last updated is lost.
 
 ## iPhone: install
 
@@ -82,11 +73,11 @@ Then tap **Connect** and pick your Google account.
 - **Tamper and glitch protection.** Every save is encrypted, written, read back and checked. The app keeps the previous save, plus up to 5 older encrypted copies at least 20 minutes apart. If a save is damaged or altered, even by one character, the encryption check fails, the app refuses to use it, and it falls back to the newest good backup and tells you. Files you import are checked record by record, and anything malformed is dropped.
 - **Wrong PINs:** after 5 wrong tries the app makes you wait, twice as long each time (up to an hour).
 - **Auto-lock** after 1 minute in the background (adjustable). The screen is hidden from screenshots, screen recording and the recent-apps preview.
-- **Nothing goes online unless you connect Google Drive.** There is no server of ours. The app's security policy (CSP) only lets the app page load its own files. With Drive connected, only the file already encrypted with your backup password is uploaded, by the app's native side, and only to Google's Drive API. Android's own cloud backup stays off for this app.
-- **Backup password vs PIN.** Backups are protected by a separate, longer password, because a file sitting in Drive or a folder can be copied and guessed at offline. A 6-digit PIN would fall in hours; a 10+ character password wouldn't. The key made from it is kept inside your encrypted data, so you only type it once per device.
+- **Nothing goes online by the app itself.** There is no server and no Google login in the app. The app's security policy (CSP) only lets it load its own files. If you turn on the Excel file, the app writes that one file and the Google Drive app uploads it. That file is readable (see above). Android's own cloud backup stays off for this app.
+- **Forgot PIN** works through the Excel file, so the PIN protects the app but not the file. Anyone who can open your Google Drive can read the file. Keep your Google account and your phone's screen lock secure.
 - **Detected payments** waiting for you are kept encrypted too, with a hardware-held key, until the app moves them into your encrypted data.
 - Lock-screen notifications only say *"Payment detected"*. Amounts and names show once the phone is unlocked.
-- **If you forget your PIN, the data can't be recovered.** That's the price of real encryption. Keep an encrypted backup file and remember its password.
+- **If you forget your PIN:** use *Forgot PIN?* with your Excel file. Without the Excel file (or an encrypted backup file and its password) the data can't be recovered. That's the price of real encryption.
 
 **Honest limits:** a 6-digit PIN is the weakest link if someone copies the app's private files off an unlocked, rooted phone. Use a longer PIN or a passphrase for more safety. A phone with malware that has full control can see whatever is on screen. Keep the phone itself locked and updated.
 

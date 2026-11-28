@@ -1,7 +1,7 @@
 {
   "name": "finance-desktop",
   "productName": "Finance",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "description": "Finance for Windows: the same encrypted app as on your phone, synced through Google Drive.",
   "author": "experiment04-sudo",
@@ -65,6 +65,16 @@
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
       "deleteAppDataOnUninstall": false
+    },
+    "appx": {
+      "applicationId": "Finance",
+      "displayName": "Finance",
+      "backgroundColor": "#2F6FED",
+      "languages": [
+        "en-US"
+      ],
+      "showNameOnTiles": false,
+      "artifactName": "Finance-${version}.${ext}"
     }
   }
 }
