@@ -1101,11 +1101,15 @@ function skippedList(){var sk=PAY.skipped.slice().reverse();if(!sk.length)return
   return '<details class="rvmsg skbox"'+(sk.length<=3?' open':'')+'><summary>Not added automatically · '+sk.length+'</summary><div class="note">Messages from your watched apps that didn’t look like a transaction. If one was, add it.</div>'+
     sk.map(function(it){return '<div class="card rv sk"><div class="rvtop"><span class="grow"><span class="t">'+(it.amount>0?esc(itemMoney(it))+' · ':'')+esc(appLabel(it))+'</span><span class="s">'+esc(dfmt(localDate(it.time)))+' '+esc(hhmm(it.time))+' · '+esc(it.reason)+'</span></span></div>'+
       '<div class="s skmsg">'+esc((it.title&&it.title!==it.originName?it.title+' — ':'')+it.text)+'</div>'+
-      '<div class="btns">'+(it.amount>0?'<button class="btn sm" data-act="skout" data-id="'+it.id+'">Payment I made</button><button class="btn sm" data-act="skin" data-id="'+it.id+'">Money I received</button>':'')+'<button class="btn sm" data-act="skdrop" data-id="'+it.id+'">Dismiss</button></div></div>';}).join('<div style="height:8px"></div>')+
+      '<div class="btns"><button class="btn sm" data-act="skout" data-id="'+it.id+'">Payment I made</button><button class="btn sm" data-act="skin" data-id="'+it.id+'">Money I received</button><button class="btn sm" data-act="skdrop" data-id="'+it.id+'">Dismiss</button></div>'+
+      (it.amount>0?'':'<div class="s" style="margin-top:6px">No amount was found: you type it in the next step.</div>')+'</div>';}).join('<div style="height:8px"></div>')+
     '<div class="btns"><button class="btn sm" data-act="skclear">Clear this list</button></div></details>';}
-function skippedToQueue(id,dir){var it=skippedById(id);if(!it||!(it.amount>0))return;
+/* you decide it was a payment: it moves to Waiting (with an amount box if none was found) and opens there */
+function skippedToQueue(id,dir){var it=skippedById(id);if(!it)return;
   PAY.skipped=PAY.skipped.filter(function(q){return q!==it;});
-  var q=JSON.parse(JSON.stringify(it));q.dir=dir;delete q.reason;q.id='k'+q.id;addItems([q]);persist();}
+  var q=JSON.parse(JSON.stringify(it));q.dir=dir;delete q.reason;q.id='k'+q.id;if(!(q.amount>0))q.amount=-1;
+  var sig=sigOf(q);if(PAY.seen[sig])PAY.seen[sig]=PAY.seen[sig].filter(function(t){return Math.abs(t-q.time)>=2*60000;});
+  addItems([q]);persist();if(itemById(q.id))go('rv-'+q.id);}
 function reviewBar(){var n=PAY.queue.length,h='';
   if(n)h+='<button class="card rvbar" data-act="go" data-h="review"><span class="grow"><b>'+n+' transaction'+(n===1?'':'s')+' waiting</b><span class="s" style="display:block">Found in your '+(NATIVE?'SMS and app notifications':'messages')+'. Review them in Inbox.</span></span><span class="s">›</span></button>';
   if(backupDue()&&!(PAY.nagAt>Date.now()-7*864e5))h+='<div class="card nag"><span class="grow"><b>No backup yet</b><span class="s" style="display:block">'+(lastSafe()?'Your last backup is over a month old.':'If this phone is lost, a backup is the only way to get your data back. Turn on automatic backup in Settings.')+'</span></span><button class="btn sm" data-act="go" data-h="set-data">Back up</button><button class="linkbtn" data-act="nagoff">Later</button></div>';
@@ -1590,7 +1594,7 @@ if(CL){
 
 enter();render();
 /* ---------- automatic app updates ---------- */
-var APP_VERSION=8,updReady=false,swReg=null;
+var APP_VERSION=9,updReady=false,swReg=null;
 function busy(){return view==='add'||view==='edit'||view==='incform'||!!modal||!!payForm;}
 var updTarget=0;
 function applyUpdate(target){updTarget=target||updTarget;

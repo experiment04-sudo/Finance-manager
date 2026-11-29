@@ -156,5 +156,19 @@
   "dir": "unknown",
   "merchant": "",
   "wanted": true
+ },
+ {
+  "t": "easypaisa\nDear Ahmed Ammar   , An amount of Rs. 170.0 has been successfully sent to INSTITUTE GENER via Raast Payment from your Easypaisa account *******7906 on 2026-11-29 at 14:18:00.110496139. Trx ID: 593*****",
+  "amount": 17000,
+  "dir": "debit",
+  "merchant": "INSTITUTE GENER",
+  "wanted": true
+ },
+ {
+  "t": "easypaisa\nDear Ahmed Ammar   , An amount of Rs. 130.0 has been successfully sent to FAYAZ U via Raast Payment from your Easypaisa account *******7906 on 2026-11-29 at 14:16:00.1. Trx ID: 59336*****",
+  "amount": 13000,
+  "dir": "debit",
+  "merchant": "FAYAZ U",
+  "wanted": true
  }
 ]
