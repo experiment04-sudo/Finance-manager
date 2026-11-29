@@ -152,10 +152,10 @@ function sanitizeState(d){
   return o;
 }
 function sanitizeItem(it){
-  if(!it||typeof it!=='object'||!samt(it.amount))return null;
+  if(!it||typeof it!=='object'||!(samt(it.amount)||it.amount===-1))return null;   /* -1: a payment whose message didn't show the amount */
   var id=sstr(it.id,40).replace(/[^a-zA-Z0-9_-]/g,'');if(!id)return null;
   return{id:id,src:['sms','app','paste'].indexOf(it.src)>=0?it.src:'paste',origin:sstr(it.origin,200),originName:sstr(it.originName,80),title:sstr(it.title,200),text:sstr(it.text,2000),
-    time:snum(it.time)||Date.now(),amount:it.amount,currency:sstr(it.currency,6),dir:['debit','credit'].indexOf(it.dir)>=0?it.dir:'unknown',merchant:sstr(it.merchant,60),dupOf:sstr(it.dupOf,40),history:!!it.history};
+    time:snum(it.time)||Date.now(),amount:it.amount,currency:sstr(it.currency,6),dir:['debit','credit'].indexOf(it.dir)>=0?it.dir:'unknown',merchant:sstr(it.merchant,60),dupOf:sstr(it.dupOf,40),history:!!it.history,filled:sstr(it.filled,40)};
 }
 function sanitizeSkipped(it){if(!it||typeof it!=='object')return null;var id=sstr(it.id,40).replace(/[^a-zA-Z0-9_-]/g,'');if(!id)return null;
   return{id:id,src:it.src==='sms'?'sms':'app',origin:sstr(it.origin,200),originName:sstr(it.originName,80),title:sstr(it.title,200),text:sstr(it.text,2000),time:snum(it.time)||Date.now(),
@@ -164,7 +164,7 @@ function sanitizeAuto(a){a=a&&typeof a==='object'?a:{};
   return{fileOn:!!a.fileOn,name:sstr(a.name,120),where:sstr(a.where,40),fileAt:snum(a.fileAt),readAt:snum(a.readAt),fileErr:sstr(a.fileErr,160),ffp:sstr(a.ffp,30)};}
 function sanitizePay(p){p=p&&typeof p==='object'?p:{};
   var o={queue:[],skipped:[],history:[],seen:{},lastTracker:RID.test(p.lastTracker)?p.lastTracker:'',syncPass:sstr(p.syncPass,200),lastBackup:snum(p.lastBackup),nagAt:snum(p.nagAt),auto:sanitizeAuto(p.auto)};
-  (Array.isArray(p.history)?p.history:[]).forEach(function(x){if(!x||!samt(x.amount))return;
+  (Array.isArray(p.history)?p.history:[]).forEach(function(x){if(!x||!(samt(x.amount)||x.amount===0))return;
     o.history.push({id:sstr(x.id,44),time:snum(x.time),at:snum(x.at),app:sstr(x.app,40),amount:x.amount,currency:sstr(x.currency,6),dir:x.dir==='credit'?'credit':'debit',name:sstr(x.name,40),
       status:['expense','income','paidback','ignored'].indexOf(x.status)>=0?x.status:'ignored'});});
   (Array.isArray(p.queue)?p.queue:[]).forEach(function(it){var s=sanitizeItem(it);if(s)o.queue.push(s);});o.queue=o.queue.slice(-500);
@@ -179,18 +179,23 @@ var P_BAL=/(bal|balance|avl|available|limit|due|outstanding|minimum|min\.?)[^0-9
 var P_OTP=/\b(otp|one[- ]?time|verification code|passcode|security code|do not share|never share)\b/i;
 var P_DEB=/\b(debited|debit|spent|paid|sent|transferred|purchase[ds]?|withdrawn|withdrawal|charged|deducted|payment of|pos|txn of|dr|used at|has been used|bill paid)\b/i;
 var P_CRE=/\b(credited|received|deposited|refund(?:ed)?|cashback|reversed|cr|sent you|sent to you|transferred to you|paid you)\b/i;
-var P_MER=/\b(?:at|to|towards|@)\s+([A-Za-z0-9][A-Za-z0-9&.'_\- ]{1,40}?)(?=\s+(?:on|via|ref|from|using|with|dated|is|was|has|avl|bal|upi|txn|tid|at)\b|[.,;:\n(]|$)/gi;
+var P_AMTW=/\b(?:amount|amt)\b(?:\s+of)?\s*[:=\-]?\s*([0-9][0-9,]{0,12}(?:\.[0-9]{1,2})?)(?![0-9])/gi;
+var P_TXN=/\b(transaction|txn|trx|tid|trx ?id|ref(?:erence)? ?(?:no|number|#)|successful(?:ly)?|debited|credited|received|sent|transferred|paid|deposited|withdrawn|purchased?|refunded)\b/i;
+var P_PROMO=/\b(offers?|win|won|winner|lucky|discount|deals?|sale|promo|coupon|voucher|limited time|hurry|download|install|invite|refer|rate us|survey|sign up|subscribe)\b|[0-9]+ ?%|update (?:the|your) app/i;
+var P_MER=/\b(?:at|to|towards|@)\s+([A-Za-z0-9][A-Za-z0-9&.'_\- ]{1,40}?)(?=\s+(?:on|via|ref|from|using|with|dated|is|was|has|avl|bal|upi|txn|tid|at|completed|successful|successfully|done)\b|[.,;:\n(]|$)/gi;
 var P_FROM=/\bfrom\s+([A-Za-z][A-Za-z .'\-]{1,40}?)(?=\s+(?:on|via|ref|to|at|in|into|a\/?c|account)\b|[.,;:\n(]|$)/i;
 var P_SENTYOU=/^\s*([A-Za-z][A-Za-z .'\-]{1,40}?)\s+(?:has\s+)?(?:sent|transferred|paid)\s+you\b/im;
 var P_NOTMER=/^(?:(?:your|ur|a\/?c|ac|acct|account|card|you|the|beneficiary|mobile)\b|(?:rs|inr|pkr|usd)\b|[0-9₹$€£])/i;
 function parsePayment(text){
-  var r={amount:-1,currency:'',dir:'unknown',merchant:'',otp:false};var t=String(text||'').replace(/ /g,' ');
+  var r={amount:-1,currency:'',dir:'unknown',merchant:'',otp:false,txn:false,promo:false};var t=String(text||'').replace(/ /g,' ');
   if(!t)return r;if(P_OTP.test(t)){r.otp=true;return r;}
   P_AMT.lastIndex=0;var m;
   while((m=P_AMT.exec(t))){var before=t.slice(Math.max(0,m.index-30),m.index);if(P_BAL.test(before))continue;
     var n=m[3]!=null?m[3]:m[4],c=Math.round(parseFloat(String(n).replace(/,/g,''))*100);if(!(c>0)||c>1e14)continue;
     r.amount=c;r.currency=String(m[1]||m[2]||m[5]||'').replace('.','');break;}
-  if(r.amount<0)return r;
+  if(r.amount<0){P_AMTW.lastIndex=0;var w;while((w=P_AMTW.exec(t))){if(P_BAL.test(t.slice(Math.max(0,w.index-30),w.index)))continue;
+    var c2=Math.round(parseFloat(w[1].replace(/,/g,''))*100);if(c2>0&&c2<=1e14){r.amount=c2;break;}}}
+  r.txn=P_TXN.test(t);r.promo=P_PROMO.test(t);
   var d=P_DEB.exec(t),cr=P_CRE.exec(t);
   if(d&&(!cr||d.index<cr.index))r.dir='debit';else if(cr)r.dir='credit';
   P_MER.lastIndex=0;var mm;while((mm=P_MER.exec(t))){var nm=mm[1].trim();if(nm.length<2||P_NOTMER.test(nm))continue;r.merchant=nm;break;}
@@ -204,6 +209,8 @@ var CATGUESS=[['food',/food|restaurant|cafe|coffee|pizza|burger|kfc|mcdonald|dom
   ['health',/pharma|medical|hospital|clinic|\blab\b|dawaai|chughtai|shifa/i],
   ['fun',/cinema|cineplex|netflix|spotify|youtube|steam|playstation|xbox|nueplex|cinepax/i],
   ['shopping',/daraz|amazon|aliexpress|temu|outfitters|khaadi|sapphire|gul ahmed|j\.?\s?\.?junaid|bata|mall\b|shop/i]];
+/* same rule as WatchPrefs.wanted on the phone: clear payments always; a payment with no amount or direction only if it isn't an offer */
+function payWanted(r){if(r.otp)return false;if(r.amount>0&&r.dir!=='unknown')return true;return r.txn&&!r.promo;}
 function guessCat(s){s=String(s||'');for(var i=0;i<CATGUESS.length;i++)if(CATGUESS[i][1].test(s))return CATGUESS[i][0];return '';}
 
 /* ---------- the Excel file: its hidden "_sync" sheet holds every record, so the app can read it back ---------- */
@@ -960,8 +967,10 @@ function addItems(list){var added=0;
   (list||[]).forEach(function(x){var it=sanitizeItem(x);if(!it||knownId(it.id))return;
     var sig=sigOf(it),times=PAY.seen[sig]||[];
     if(times.some(function(t){return Math.abs(t-it.time)<2*60000;}))return;
-    if(!it.dupOf){var d=PAY.queue.filter(function(q){return q.amount===it.amount&&q.src!==it.src&&Math.abs(q.time-it.time)<10*60000;})[0];if(d)it.dupOf=d.id;}
-    times.push(it.time);PAY.seen[sig]=times.slice(-20);PAY.queue.push(it);added++;});
+    times.push(it.time);PAY.seen[sig]=times.slice(-20);
+    if(pairUp(it)){added++;return;}
+    if(!it.dupOf&&it.amount>0){var d=PAY.queue.filter(function(q){return q.amount===it.amount&&q.src!==it.src&&Math.abs(q.time-it.time)<10*60000;})[0];if(d)it.dupOf=d.id;}
+    PAY.queue.push(it);added++;});
   if(added){PAY.queue.sort(function(a,b){return a.time-b.time;});if(PAY.queue.length>500)PAY.queue=PAY.queue.slice(-500);}
   return added;}
 /* messages from watched apps that weren't turned into suggestions, with the reason: shown so nothing is silently lost */
@@ -969,18 +978,45 @@ function addSkipped(list){var n=0;(list||[]).forEach(function(x){var it=sanitize
   if(PAY.skipped.some(function(q){return q.text===it.text&&q.title===it.title&&q.origin===it.origin&&Math.abs(q.time-it.time)<2*60000;}))return;
   PAY.skipped.push(it);n++;});
   if(n){PAY.skipped.sort(function(a,b){return a.time-b.time;});PAY.skipped=PAY.skipped.slice(-60);}return n;}
+/* the same payment reported twice within 5 minutes, once without the amount (e.g. the wallet app) and once with it
+   (e.g. the bank SMS): keep one, with the amount, instead of asking you twice */
+function sameDir(a,b){return a.dir===b.dir||a.dir==='unknown'||b.dir==='unknown';}
+function pairUp(it){
+  var q=PAY.queue.filter(function(x){return Math.abs(x.time-it.time)<5*60000&&sameDir(x,it)&&(x.amount>0)!==(it.amount>0);})
+    .sort(function(a,b){return Math.abs(a.time-it.time)-Math.abs(b.time-it.time);})[0];
+  if(!q)return false;
+  var has=it.amount>0?it:q,lacks=it.amount>0?q:it;
+  q.amount=has.amount;q.currency=has.currency||q.currency;
+  if(q.dir==='unknown')q.dir=it.dir;if(!q.merchant)q.merchant=it.merchant;
+  if(lacks===q)q.filled=appLabel(it);   /* the waiting card got its amount from this message */
+  q.text=(q.text+'\n\n— '+appLabel(it)+': '+(it.text||it.title)).slice(0,2000);
+  return true;}
+function hasAmt(it){return it.amount>0;}
+var RVA={};   /* amounts you typed on Inbox cards, kept while the screen redraws */
+function typedCents(id){var v=String(RVA[id]||'').replace(/,/g,'').trim();if(!/^\d+(\.\d{1,2})?$/.test(v))return 0;var c=Math.round(parseFloat(v)*100);return c>0&&c<=1e13?c:0;}
+/* use the typed amount; returns false (with a hint) when one is needed and missing */
+function applyTyped(it,need){if(hasAmt(it))return true;var c=typedCents(it.id);
+  if(c){it.amount=c;if(!it.currency)it.currency=S.currency||'';persist();return true;}
+  if(need){toast('Type the amount first');var i=document.getElementById('rva-'+it.id);if(i)i.focus();return false;}return true;}
+/* amounts you used before with the same person or shop: one tap to fill */
+function amtGuesses(it){var nm=cleanName(it.merchant).toLowerCase(),out=[],seen={};
+  function add(c,why){if(c>0&&!seen[c]&&out.length<3){seen[c]=1;out.push({c:c,why:why});}}
+  if(nm){S.txns.filter(function(t){return t.type==='expense'&&String(t.desc||'').toLowerCase()===nm;}).sort(function(a,b){return (b.ts||0)-(a.ts||0);}).forEach(function(t){add(t.amount,'last time');});
+    S.income.filter(function(x){return String(x.desc||'').toLowerCase()===nm;}).sort(function(a,b){return (b.ts||0)-(a.ts||0);}).forEach(function(x){add(x.amount,'last time');});
+    PAY.history.filter(function(h){return h.name.toLowerCase()===nm&&h.amount>0;}).slice().reverse().forEach(function(h){add(h.amount,'before');});}
+  return out;}
 function itemById(id){return PAY.queue.filter(function(q){return q.id===id;})[0]||null;}
 function skippedById(id){return PAY.skipped.filter(function(q){return q.id===id;})[0]||null;}
 /* Last 7 days: what was detected and what you did. No message text and no numbers are kept. */
 var WEEK=7*864e5;
-function histAdd(it,status){if(!it||!(it.amount>0))return;
-  PAY.history.push({id:it.id,time:it.time,at:Date.now(),app:appLabel(it),amount:it.amount,currency:it.currency||'',dir:it.dir,name:cleanName(it.merchant),status:status});
+function histAdd(it,status){if(!it)return;
+  PAY.history.push({id:it.id,time:it.time,at:Date.now(),app:appLabel(it),amount:it.amount>0?it.amount:0,currency:it.currency||'',dir:it.dir,name:cleanName(it.merchant),status:status});
   pruneHist();}
 function pruneHist(){var cut=Date.now()-WEEK;PAY.history=PAY.history.filter(function(h){return h.time>cut;}).slice(-300);}
 function payDone(id,status){var it=itemById(id);PAY.queue=PAY.queue.filter(function(q){return q.id!==id;});if(it)histAdd(it,status||'ignored');}
 function curOf(it){var c=String(it.currency||'').toUpperCase();return c==='RS'?'Rs':c||(S.currency||'');}
-function itemMoney(it){return (curOf(it)?curOf(it)+' ':'')+num(it.amount);}
-function maybeEntered(it){var d=localDate(it.time);return S.txns.some(function(t){return t.amount===it.amount&&t.date===d;})||S.income.some(function(t){return t.amount===it.amount&&t.date===d;});}
+function itemMoney(it){return it.amount>0?(curOf(it)?curOf(it)+' ':'')+num(it.amount):'amount not shown';}
+function maybeEntered(it){if(!(it.amount>0))return false;var d=localDate(it.time);return S.txns.some(function(t){return t.amount===it.amount&&t.date===d;})||S.income.some(function(t){return t.amount===it.amount&&t.date===d;});}
 
 /* Android hands detected transactions over but keeps them until we confirm they're saved in our encrypted data,
    so a lock, crash or closed app in between can't lose them. */
@@ -1001,14 +1037,14 @@ function openPending(id){var it=itemById(id);if(!it){go('review');return;}
   go('rv-'+id);}
 
 function startFromItem(it,tid){
-  draft=newDraft(tid);draft.amount=cStr(it.amount);draft.desc=cleanName(it.merchant).slice(0,80);draft.date=localDate(it.time);
+  draft=newDraft(tid);draft.amount=it.amount>0?cStr(it.amount):'';draft.desc=cleanName(it.merchant).slice(0,80);draft.date=localDate(it.time);
   draft.cat=guessCat(it.merchant+' '+it.text+' '+it.originName);draft.payRef=it.id;
   PAY.lastTracker=tid;go('add-'+tid);}
 function activeTrackers(){return S.trackers.filter(function(t){return !t.archived;});}
 function pickTracker(it){var act=activeTrackers();
   if(act.length===1){startFromItem(it,act[0].id);return;}
   var order=act.slice().sort(function(a,b){return (b.id===PAY.lastTracker)-(a.id===PAY.lastTracker);});
-  modal={title:'Add '+itemMoney(it)+' to',body:'<div class="btns" style="flex-direction:column">'+order.map(function(t){return '<button class="btn'+(t.id===PAY.lastTracker?' pri':'')+'" data-act="rvto" data-id="'+it.id+'" data-t="'+t.id+'">'+esc(t.name)+'</button>';}).join('')+
+  modal={title:hasAmt(it)?'Add '+itemMoney(it)+' to':'Add it to',body:'<div class="btns" style="flex-direction:column">'+order.map(function(t){return '<button class="btn'+(t.id===PAY.lastTracker?' pri':'')+'" data-act="rvto" data-id="'+it.id+'" data-t="'+t.id+'">'+esc(t.name)+'</button>';}).join('')+
     '<button class="btn" data-act="rvnewt" data-id="'+it.id+'">New tracker</button></div>'};render();}
 function pickFriendPaid(it){
   if(!S.friends.length){toast('Add the friend first, in Friends.');return;}
@@ -1020,15 +1056,20 @@ function friendPaid(it,fid){
   if(!best){toast('Make a tracker first.');return;}
   payment(fid,best.id,'in',it.amount,localDate(it.time),(it.originName?'via '+appLabel(it):'').slice(0,60));payDone(it.id,'paidback');commit();modal=null;toast('Payment from '+nameOf(fid)+' saved in '+best.name);go('review');}
 
-function itemCard(it){var credit=it.dir==='credit';
-  var tags=(it.history?'<span class="tag">from SMS history</span>':'')+(it.dupOf&&itemById(it.dupOf)?'<span class="tag warn">maybe a repeat</span>':'')+(maybeEntered(it)?'<span class="tag warn">maybe already added</span>':'');
-  return '<div class="card rv'+(it.id===P.focus?' focus':'')+'"><div class="rvtop"><span class="grow"><span class="rvamt '+(credit?'pos':'')+'">'+(credit?'+ ':'')+esc(itemMoney(it))+'</span>'+
-    '<span class="t">'+esc(cleanName(it.merchant)||(credit?'Money received':'Payment'))+'</span><span class="s">'+esc(appLabel(it))+' · '+esc(dfmt(localDate(it.time)))+' '+esc(hhmm(it.time))+'</span></span></div>'+
-    (tags?'<div style="margin-top:6px">'+tags+'</div>':'')+
-    '<details class="rvmsg"><summary>Original message</summary><div class="s">'+esc(it.text||it.title)+'</div></details>'+
-    '<div class="btns">'+(credit?'<button class="btn pri" data-act="rvinc" data-id="'+it.id+'">Add as income</button><button class="btn" data-act="rvpaid" data-id="'+it.id+'">Friend paid me back</button>'
-      :'<button class="btn pri" data-act="rvadd" data-id="'+it.id+'">Add expense</button>')+
-    '<button class="btn" data-act="rvdrop" data-id="'+it.id+'">Ignore</button></div></div>';}
+function itemCard(it){var credit=it.dir==='credit',debit=it.dir==='debit',amt=hasAmt(it);
+  var tags=(it.history?'<span class="tag">from SMS history</span>':'')+(it.filled?'<span class="tag">amount from '+esc(it.filled)+'</span>':'')+(it.dupOf&&itemById(it.dupOf)?'<span class="tag warn">maybe a repeat</span>':'')+(maybeEntered(it)?'<span class="tag warn">maybe already added</span>':'')+
+    (!debit&&!credit?'<span class="tag">in or out? You choose</span>':'');
+  var head=amt?'<span class="rvamt '+(credit?'pos':'')+'">'+(credit?'+ ':'')+esc(itemMoney(it))+'</span>':'<span class="rvamt">Amount not shown</span>';
+  var ask=amt?'':'<div class="rvask"><input id="rva-'+it.id+'" data-rva="'+it.id+'" inputmode="decimal" autocomplete="off" placeholder="Amount ('+esc(curOf(it)||'Rs')+')" value="'+esc(RVA[it.id]||'')+'">'+
+    amtGuesses(it).map(function(g){return '<button class="chip" data-act="rvsug" data-id="'+it.id+'" data-v="'+cStr(g.c)+'">'+esc(num(g.c))+' · '+g.why+'</button>';}).join('')+'</div>';
+  var btn=credit?'<button class="btn pri" data-act="rvinc" data-id="'+it.id+'">Add as income</button><button class="btn" data-act="rvpaid" data-id="'+it.id+'">Friend paid me back</button>'
+    :debit?'<button class="btn pri" data-act="rvadd" data-id="'+it.id+'">Add expense</button>'
+    :'<button class="btn pri" data-act="rvadd" data-id="'+it.id+'">Add expense</button><button class="btn" data-act="rvinc" data-id="'+it.id+'">Add as income</button>';
+  return '<div class="card rv'+(it.id===P.focus?' focus':'')+'"><div class="rvtop"><span class="grow">'+head+
+    '<span class="t">'+esc(cleanName(it.merchant)||(credit?'Money received':debit?'Payment':'Transaction'))+'</span><span class="s">'+esc(appLabel(it))+' · '+esc(dfmt(localDate(it.time)))+' '+esc(hhmm(it.time))+'</span></span></div>'+
+    (tags?'<div style="margin-top:6px">'+tags+'</div>':'')+ask+
+    '<details class="rvmsg"'+(amt?'':' open')+'><summary>Original message</summary><div class="s">'+esc(it.text||it.title)+'</div></details>'+
+    '<div class="btns">'+btn+'<button class="btn" data-act="rvdrop" data-id="'+it.id+'">Ignore</button></div></div>';}
 function vReview(){
   var q=PAY.queue.slice().reverse();
   if(P.focus){var fi=q.filter(function(x){return x.id===P.focus;})[0];if(fi)q=[fi].concat(q.filter(function(x){return x!==fi;}));}
@@ -1047,7 +1088,7 @@ function weekList(){pruneHist();
   if(!rows.length)return h+'<div class="card empty">Detected transactions from the past week show here, with what you did about each one.</div>';
   return h+'<div class="list week">'+rows.map(function(x){var cr=x.dir==='credit';
     return '<div class="row hist"><span class="grow"><span class="t">'+esc(x.name||(cr?'Money received':'Payment'))+'</span><span class="s">'+esc(x.app)+' · '+esc(dfmt(localDate(x.time)))+' '+esc(hhmm(x.time))+'</span></span>'+
-      '<span class="amt"><span class="'+(cr?'pos':'')+'">'+(cr?'+':'−')+esc(itemMoney(x))+'</span><small class="st-'+x.status+'">'+L[x.status]+'</small></span></div>';}).join('')+'</div>'+
+      '<span class="amt"><span class="'+(cr?'pos':'')+'">'+(x.amount>0?(cr?'+':'−'):'')+esc(itemMoney(x))+'</span><small class="st-'+x.status+'">'+L[x.status]+'</small></span></div>';}).join('')+'</div>'+
     '<div class="note">Kept for 7 days. Only the app, name, amount and what you did: no message text, account or phone numbers.</div>';}
 function healthLine(){
   if(!WS){loadWS();return '';}
@@ -1109,7 +1150,7 @@ function vIncForm(){
   return h;}
 function incChips(){return INCATS.map(function(c){return '<button class="chip'+(incForm&&incForm.cat===c[0]?' on':'')+'" data-act="icat" data-c="'+c[0]+'">'+c[1]+'</button>';}).join('');}
 function guessIncCat(s){s=String(s||'');return /salary|payroll|wages|stipend/i.test(s)?'salary':/refund|reversal|reversed|cashback/i.test(s)?'refund':'';}
-function startIncome(it){incForm={id:null,amount:cStr(it.amount),desc:cleanName(it.merchant).slice(0,80),date:localDate(it.time),cat:guessIncCat(it.text),payRef:it.id};go('inc-new');}
+function startIncome(it){incForm={id:null,amount:it.amount>0?cStr(it.amount):'',desc:cleanName(it.merchant).slice(0,80),date:localDate(it.time),cat:guessIncCat(it.text),payRef:it.id};go('inc-new');}
 function saveIncome(){var f=incForm;if(!f)return;var amt=toC(f.amount);if(!(amt>0)){toast('Enter an amount.');return;}
   var old=f.id?incById(f.id):null,rec={id:f.id||uid(),amount:amt,desc:String(f.desc||'').trim().slice(0,80),cat:f.cat||'',date:f.date||today(),ts:old?old.ts:Date.now()};
   if(old){rec.u=old.u;S.income[S.income.indexOf(old)]=rec;}else S.income.push(rec);
@@ -1299,11 +1340,12 @@ function aboutPage(){
 
 function payAct(a,el,id){var it;
   switch(a){
-  case 'rvadd':it=itemById(id);if(it)pickTracker(it);return true;
+  case 'rvadd':it=itemById(id);if(it&&applyTyped(it,false))pickTracker(it);return true;
   case 'rvto':it=itemById(id);modal=null;if(it)startFromItem(it,el.dataset.t);return true;
   case 'rvnewt':it=itemById(id);prompt2('New tracker','','Create',function(v){var t={id:uid(),name:v,ts:Date.now(),archived:false};S.trackers.push(t);commit();modal=null;if(it)startFromItem(it,t.id);},'e.g. Everyday spending');return true;
-  case 'rvinc':it=itemById(id);if(it)startIncome(it);return true;
-  case 'rvpaid':it=itemById(id);if(it)pickFriendPaid(it);return true;
+  case 'rvinc':it=itemById(id);if(it&&applyTyped(it,false))startIncome(it);return true;
+  case 'rvsug':RVA[id]=el.dataset.v;var ri=document.getElementById('rva-'+id);if(ri)ri.value=el.dataset.v;return true;
+  case 'rvpaid':it=itemById(id);if(it&&applyTyped(it,true))pickFriendPaid(it);return true;
   case 'rvfriend':it=itemById(id);if(it)friendPaid(it,el.dataset.f);return true;
   case 'rvdrop':payDone(id,'ignored');persist();toast('Ignored');render();return true;
   case 'rvclear':ask('Ignore all '+PAY.queue.length+'?','They move to Last 7 days as ignored. Nothing else changes.','Ignore all',function(){PAY.queue.slice().forEach(function(q){payDone(q.id,'ignored');});persist();});return true;
@@ -1315,9 +1357,9 @@ function payAct(a,el,id){var it;
   case 'pastesms':pasteSms();return true;
   case 'chk':var tx=(document.getElementById('chkin')||{}).value||'',r=parsePayment(tx),o=document.getElementById('chkout');
     if(!o)return true;
-    if(r.amount<0){o.className='msg neg';o.textContent=r.otp?'Looks like a one-time code: ignored.':'No amount found.';return true;}
-    o.className='msg';o.innerHTML='<b>'+esc((r.currency?r.currency.toUpperCase().replace('RS','Rs')+' ':'')+num(r.amount))+'</b> · '+(r.dir==='debit'?'money out':r.dir==='credit'?'money in':'direction unclear')+(r.merchant?' · '+esc(cleanName(r.merchant)):'')+
-      (r.dir!=='unknown'?' · <button class="linkbtn" data-act="chkadd">Add to Inbox</button>':'');return true;
+    if(!payWanted(r)){o.className='msg neg';o.textContent=r.otp?'Looks like a one-time code: ignored.':r.promo&&r.txn?'Looks like an offer or ad: ignored.':r.amount<0?'No amount, and it doesn’t read like a payment.':'Doesn’t read like a payment.';return true;}
+    o.className='msg';o.innerHTML='<b>'+(r.amount>0?esc((r.currency?r.currency.toUpperCase().replace('RS','Rs')+' ':'')+num(r.amount)):'Amount not shown')+'</b> · '+(r.dir==='debit'?'money out':r.dir==='credit'?'money in':'in or out unclear')+(r.merchant?' · '+esc(cleanName(r.merchant)):'')+
+      ' · <button class="linkbtn" data-act="chkadd">Add to Inbox</button>';return true;
   case 'chkadd':var t2=(document.getElementById('chkin')||{}).value||'';if(addFromText(t2,'Tested message'))go('review');return true;
   case 'wnotify':nat('PayWatch','requestNotify').then(function(s){WS=s;render();});return true;
   case 'wsms':nat('PayWatch','requestSms').then(function(s){WS=s;if(!s.sms)toast('SMS permission is off. See “Can’t turn something on?” below.');render();},function(){toast('Couldn’t ask for SMS permission.');});return true;
@@ -1351,7 +1393,7 @@ function payAct(a,el,id){var it;
   }
   return cloudAct(a,el);}
 function addFromText(text,originName){var r=parsePayment(text);
-  if(r.amount<0||r.dir==='unknown'){toast(r.amount<0?'No amount found in that text.':'Couldn’t tell if money went out or came in.');return false;}
+  if(!payWanted(r)){toast(r.otp?'That’s a one-time code, not a payment.':r.promo?'That looks like an offer or ad.':'That doesn’t read like a payment.');return false;}
   var n=addItems([{id:'p'+Date.now().toString(36),src:'paste',origin:'paste',originName:originName,title:'',text:String(text).slice(0,2000),time:Date.now(),amount:r.amount,currency:r.currency,dir:r.dir,merchant:r.merchant}]);
   if(!n){toast('Already in your Inbox.');return true;}persist();return true;}
 function pasteSms(){
@@ -1371,6 +1413,7 @@ if(NATIVE){
   document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'&&!LOCKING){openTapped();WS=null;if(view==='settings'||view==='review')loadWS();}});
 }
 root.addEventListener('input',function(e){var t=e.target;
+  if(t.dataset&&t.dataset.rva){RVA[t.dataset.rva]=t.value;return;}
   if(t.id==='appq'){APPQ=t.value;var al=document.getElementById('applist');if(al)al.innerHTML=appsModal();}
   if(t.dataset&&t.dataset.i&&incForm){incForm[t.dataset.i]=t.value;if(t.dataset.i==='amount')fitAmt();}});
 onSaveError=function(e){toast(/quota|full/i.test(String(e&&(e.name+e.message)))?'Phone storage is full, couldn’t save.':'Couldn’t save your last change. Try again.');};
@@ -1547,7 +1590,7 @@ if(CL){
 
 enter();render();
 /* ---------- automatic app updates ---------- */
-var APP_VERSION=7,updReady=false,swReg=null;
+var APP_VERSION=8,updReady=false,swReg=null;
 function busy(){return view==='add'||view==='edit'||view==='incform'||!!modal||!!payForm;}
 var updTarget=0;
 function applyUpdate(target){updTarget=target||updTarget;

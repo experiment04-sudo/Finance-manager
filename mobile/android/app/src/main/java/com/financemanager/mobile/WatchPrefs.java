@@ -53,9 +53,10 @@ final class WatchPrefs {
     /** Why a message wasn't suggested, in words shown to you. */
     static String reason(Context c, PayParser.Result r) {
         if (r.otp) return "One-time code";
-        if (r.amount <= 0) return "No amount found";
         if ("credit".equals(r.dir) && !credits(c)) return "Money received (turned off in settings)";
-        return "Couldn't tell if money went out or came in";
+        if (r.txn && r.promo) return "Looks like an offer or ad";
+        if (r.amount <= 0) return "No amount, and it doesn't read like a payment";
+        return "Doesn't read like a payment";
     }
 
     /** Earlier versions kept the log and "last read" here, unencrypted: remove them (they now live in the encrypted store). */
@@ -78,8 +79,10 @@ final class WatchPrefs {
     }
 
     static boolean wanted(Context c, PayParser.Result r) {
-        if (r.amount <= 0) return false;
-        if ("debit".equals(r.dir)) return true;
-        return "credit".equals(r.dir) && credits(c);
+        if (r.otp) return false;
+        if ("credit".equals(r.dir) && !credits(c)) return false;
+        if (r.amount > 0 && !"unknown".equals(r.dir)) return true;
+        /* a payment without a readable amount (or direction): still ask you, you fill in the rest; offers and ads don't count */
+        return r.txn && !r.promo;
     }
 }

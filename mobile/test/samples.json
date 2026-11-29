@@ -100,5 +100,61 @@
   "amount": 2500000,
   "dir": "credit",
   "merchant": "ABC TRADERS"
+ },
+ {
+  "t": "Transaction Successful\nPayment to KFC completed. TID 88119922",
+  "amount": -1,
+  "dir": "unknown",
+  "merchant": "KFC",
+  "wanted": true
+ },
+ {
+  "t": "Amount: 1,500 transferred to ALI KHAN. Trx ID 5512",
+  "amount": 150000,
+  "dir": "debit",
+  "merchant": "ALI KHAN",
+  "wanted": true
+ },
+ {
+  "t": "You have received money from Ahmed Raza",
+  "amount": -1,
+  "dir": "credit",
+  "merchant": "Ahmed Raza",
+  "wanted": true
+ },
+ {
+  "t": "Get 50% cashback on bill payments! Limited time offer",
+  "amount": -1,
+  "dir": "credit",
+  "merchant": "",
+  "wanted": false
+ },
+ {
+  "t": "Congratulations! You won Rs 500 in the lucky draw. Claim now",
+  "amount": 50000,
+  "dir": "unknown",
+  "merchant": "",
+  "wanted": false
+ },
+ {
+  "t": "Send money to friends instantly with easypaisa",
+  "amount": -1,
+  "dir": "unknown",
+  "merchant": "friends instantly",
+  "wanted": false
+ },
+ {
+  "t": "Your bill of Rs 2,000 is due on 5 Dec",
+  "amount": 200000,
+  "dir": "unknown",
+  "merchant": "",
+  "wanted": false
+ },
+ {
+  "t": "easypaisa\nTransaction of Rs. 1 successful",
+  "amount": 100,
+  "dir": "unknown",
+  "merchant": "",
+  "wanted": true
  }
 ]

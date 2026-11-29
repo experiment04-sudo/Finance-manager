@@ -279,7 +279,7 @@ public class PayWatchPlugin extends Plugin {
                         if (body == null) continue;
                         if (WatchPrefs.skipPersonal(getContext()) && PayParser.looksPersonal(from)) continue;
                         PayParser.Result r = PayParser.parse(body);
-                        if (!WatchPrefs.wanted(getContext(), r)) continue;
+                        if (!WatchPrefs.wanted(getContext(), r) || r.amount <= 0) continue; /* old messages: only ones with an amount */
                         JSONObject it = PendingStore.item("sms", from, from, from, body, c.getLong(3), r);
                         it.put("id", "s" + c.getLong(0));
                         it.put("history", true);

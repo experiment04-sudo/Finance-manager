@@ -17,6 +17,8 @@ final class PayParser {
         String dir = "unknown";  // debit | credit | unknown
         String merchant = "";
         boolean otp = false;     // a one-time code message: never a payment
+        boolean txn = false;     // reads like a completed transaction (even if no amount is shown)
+        boolean promo = false;   // reads like an offer or ad
     }
 
     private static final String NUM = "([0-9][0-9,]*(?:\\.[0-9]{1,2})?)";
@@ -30,8 +32,17 @@ final class PayParser {
         "(?i)\\b(debited|debit|spent|paid|sent|transferred|purchase[ds]?|withdrawn|withdrawal|charged|deducted|payment of|pos|txn of|dr|used at|has been used|bill paid)\\b");
     private static final Pattern CREDIT = Pattern.compile(
         "(?i)\\b(credited|received|deposited|refund(?:ed)?|cashback|reversed|cr|sent you|sent to you|transferred to you|paid you)\\b");
+    /* "Amount: 1,500" / "amount of 500" with no currency written */
+    private static final Pattern AMOUNT_WORD = Pattern.compile(
+        "(?i)\\b(?:amount|amt)\\b(?:\\s+of)?\\s*[:=\\-]?\\s*([0-9][0-9,]{0,12}(?:\\.[0-9]{1,2})?)(?![0-9])");
+    /* words of a payment that has happened */
+    private static final Pattern TXN = Pattern.compile(
+        "(?i)\\b(transaction|txn|trx|tid|trx ?id|ref(?:erence)? ?(?:no|number|#)|successful(?:ly)?|debited|credited|received|sent|transferred|paid|deposited|withdrawn|purchased?|refunded)\\b");
+    /* offers and ads from the same apps */
+    private static final Pattern PROMO = Pattern.compile(
+        "(?i)\\b(offers?|win|won|winner|lucky|discount|deals?|sale|promo|coupon|voucher|limited time|hurry|download|install|invite|refer|rate us|survey|sign up|subscribe)\\b|[0-9]+ ?%|update (?:the|your) app");
     private static final Pattern MERCHANT = Pattern.compile(
-        "(?i)\\b(?:at|to|towards|@)\\s+([A-Za-z0-9][A-Za-z0-9&.'_\\- ]{1,40}?)(?=\\s+(?:on|via|ref|from|using|with|dated|is|was|has|avl|bal|upi|txn|tid|at)\\b|[.,;:\\n(]|$)");
+        "(?i)\\b(?:at|to|towards|@)\\s+([A-Za-z0-9][A-Za-z0-9&.'_\\- ]{1,40}?)(?=\\s+(?:on|via|ref|from|using|with|dated|is|was|has|avl|bal|upi|txn|tid|at|completed|successful|successfully|done)\\b|[.,;:\\n(]|$)");
     /* who sent you money: "… from AHMED RAZA on …" or "Ahmed Ammar sent you PKR 1" */
     private static final Pattern FROM = Pattern.compile(
         "(?i)\\bfrom\\s+([A-Za-z][A-Za-z .'\\-]{1,40}?)(?=\\s+(?:on|via|ref|to|at|in|into|a/?c|account)\\b|[.,;:\\n(]|$)");
@@ -61,7 +72,17 @@ final class PayParser {
             r.currency = cur == null ? "" : cur.replace(".", "");
             break;
         }
-        if (r.amount < 0) return r;
+        if (r.amount < 0) {
+            Matcher w = AMOUNT_WORD.matcher(t);
+            while (w.find()) {
+                String before = t.substring(Math.max(0, w.start() - 30), w.start());
+                if (NEAR_BALANCE.matcher(before).find()) continue;
+                long c = toCents(w.group(1));
+                if (c > 0) { r.amount = c; break; }
+            }
+        }
+        r.txn = TXN.matcher(t).find();
+        r.promo = PROMO.matcher(t).find();
 
         Matcher d = DEBIT.matcher(t), c = CREDIT.matcher(t);
         boolean hasD = d.find(), hasC = c.find();

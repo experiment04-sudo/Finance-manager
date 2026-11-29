@@ -44,16 +44,14 @@ public class PayListenerService extends NotificationListenerService {
 
             Bundle ex = n.extras;
             String title = str(ex.getCharSequence(Notification.EXTRA_TITLE));
-            String text = str(ex.getCharSequence(Notification.EXTRA_BIG_TEXT));
-            if (text.isEmpty()) text = str(ex.getCharSequence(Notification.EXTRA_TEXT));
-            CharSequence[] lines = ex.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
-            if (text.isEmpty() && lines != null) {
-                StringBuilder b = new StringBuilder();
-                for (CharSequence l : lines) b.append(l).append('\n');
-                text = b.toString().trim();
-            }
+            String text = collect(n, title);
             String all = (title + "\n" + text).trim();
             if (all.isEmpty()) return;
+            /* some wallet apps draw their own notification layout and put the amount only there: read that too */
+            if (PayParser.parse(all).amount <= 0) {
+                String drawn = drawnText(n, all);
+                if (!drawn.isEmpty()) { text = (text + "\n" + drawn).trim(); all = (title + "\n" + text).trim(); }
+            }
             String name = appName(pkg);
             PendingStore.markRead(this, name);
             PayParser.Result r = PayParser.parse(all);
@@ -72,6 +70,58 @@ public class PayListenerService extends NotificationListenerService {
             PendingStore.log(this, name, !notify && res == PendingStore.ADDED ? "Added to Notifications (was already in the shade)" : WatchPrefs.outcome(res, shown, this));
         } catch (Exception e) {
             PendingStore.log(this, sbn.getPackageName(), "Error: " + e.getClass().getSimpleName());
+        }
+    }
+
+    /** All the text a notification carries: title, short and expanded text, sub-text, summary, lines, chat messages. */
+    static String collect(Notification n, String title) {
+        Bundle ex = n.extras;
+        java.util.List<String> parts = new java.util.ArrayList<>();
+        String[] keys = { Notification.EXTRA_BIG_TEXT, Notification.EXTRA_TEXT, Notification.EXTRA_TITLE_BIG, Notification.EXTRA_SUB_TEXT,
+            Notification.EXTRA_SUMMARY_TEXT, Notification.EXTRA_INFO_TEXT };
+        for (String k : keys) add(parts, str(ex.getCharSequence(k)), title);
+        CharSequence[] lines = ex.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
+        if (lines != null) for (CharSequence l : lines) add(parts, str(l), title);
+        android.os.Parcelable[] msgs = ex.getParcelableArray(Notification.EXTRA_MESSAGES);
+        if (msgs != null) for (android.os.Parcelable m : msgs) if (m instanceof Bundle) add(parts, str(((Bundle) m).getCharSequence("text")), title);
+        if (parts.isEmpty() && n.tickerText != null) add(parts, str(n.tickerText), title);
+        return android.text.TextUtils.join("\n", parts);
+    }
+
+    private static void add(java.util.List<String> parts, String s, String title) {
+        if (s.isEmpty() || s.equals(title)) return;
+        for (int i = 0; i < parts.size(); i++) {
+            String p = parts.get(i);
+            if (p.contains(s)) return;
+            if (s.contains(p)) { parts.set(i, s); return; }
+        }
+        parts.add(s);
+    }
+
+    /** Text shown in an app's own notification layout (custom RemoteViews), which isn't in the fields above. */
+    @SuppressWarnings("deprecation")
+    private String drawnText(Notification n, String already) {
+        StringBuilder out = new StringBuilder();
+        for (android.widget.RemoteViews rv : new android.widget.RemoteViews[] { n.bigContentView, n.contentView }) {
+            if (rv == null) continue;
+            try {
+                android.view.View v = rv.apply(this, new android.widget.FrameLayout(this));
+                texts(v, out, already);
+            } catch (Throwable ignored) {
+                /* some layouts can't be drawn outside their app: skip them */
+            }
+            if (out.length() > 0) break;
+        }
+        return out.toString().trim();
+    }
+
+    private static void texts(android.view.View v, StringBuilder out, String already) {
+        if (v instanceof android.widget.TextView) {
+            String t = str(((android.widget.TextView) v).getText());
+            if (!t.isEmpty() && !already.contains(t) && out.indexOf(t) < 0 && out.length() < 2000) out.append(t).append('\n');
+        } else if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) texts(g.getChildAt(i), out, already);
         }
     }
 

@@ -38,10 +38,18 @@ final class Notifier {
             String cur = item.optString("currency", "");
             String merchant = item.optString("merchant", "");
             boolean credit = "credit".equals(item.optString("dir"));
-            String money = (cur.isEmpty() ? "" : cur.toUpperCase(java.util.Locale.ROOT).replace("RS", "Rs") + " ") + PayParser.formatAmount(amt);
-            String title = (credit ? "Money received: " : "Payment detected: ") + money;
-            String body = (merchant.isEmpty() ? "" : (credit ? "From " : "At ") + merchant + " · ")
-                + "from " + item.optString("originName", "SMS") + " · Tap to add it";
+            boolean debit = "debit".equals(item.optString("dir"));
+            String app = item.optString("originName", "SMS");
+            String title, body;
+            if (amt > 0) {
+                String money = (cur.isEmpty() ? "" : cur.toUpperCase(java.util.Locale.ROOT).replace("RS", "Rs") + " ") + PayParser.formatAmount(amt);
+                title = (credit ? "Money received: " : debit ? "Payment detected: " : "Transaction detected: ") + money;
+                body = (merchant.isEmpty() ? "" : (credit ? "From " : debit ? "At " : "") + merchant + " · ") + "from " + app + " · Tap to add it";
+            } else {
+                /* a payment, but the message didn't show the amount */
+                title = (credit ? "Money received" : debit ? "Payment detected" : "Transaction detected") + " in " + app;
+                body = (merchant.isEmpty() ? "" : (credit ? "From " : debit ? "To " : "") + merchant + " · ") + "Amount not shown. Tap to enter it";
+            }
 
             Intent open = new Intent(ctx, MainActivity.class)
                 .setAction("com.financemanager.mobile.REVIEW")
