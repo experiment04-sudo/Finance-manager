@@ -1446,7 +1446,7 @@ function fpOf(st){var parts=[];function add(arr,p){(arr||[]).forEach(function(r)
   return h1.toString(36)+h2.toString(36)+s.length.toString(36);}
 
 /* ---------- building the workbook ---------- */
-var XLFMT=2;  /* layout of the sheets; a file in an older layout is rewritten */
+var XLFMT=3;  /* layout of the sheets; a file in an older layout is rewritten */
 function incCatLabel(c){var o=INCATS.filter(function(x){return x[0]===c;})[0];return o?o[1]:'Other';}
 function xlBuild(X){
   var M=function(c){return Math.round(c)/100;},D=function(s){return new Date(s+'T12:00:00');},cur=S.currency||'';
@@ -1502,13 +1502,50 @@ function xlBuild(X){
   var money=function(ws,cols){for(var k in ws){if(k[0]==='!')continue;var c=ws[k],col=k.replace(/[0-9]/g,'');if(c.t==='n'&&cols.indexOf(col)>=0)c.z='#,##0.00';if(c.t==='d')c.z='dd mmm yyyy';}return ws;};
   var add=function(a,name,w,cols){var ws=X.utils.aoa_to_sheet(a,{cellDates:true});ws['!cols']=w.map(function(x){return{wch:x};});X.utils.book_append_sheet(wb,money(ws,cols||[]),name);};
   var eCols=['E','H'];for(var i=0;i<inExp.length;i++)eCols.push(colL(8+i));
+  /* Day by day: what happened each day, then that day's totals and the running totals so far (opens first) */
+  var people=fr.filter(function(f){return S.txns.some(function(t){return involves(t,f.id);});});
+  var ev=[];
+  exp.forEach(function(t){ev.push({d:t.date,ts:t.ts||0,k:'x',t:t});
+    /* settling up on a later day is its own event that day */
+    Object.keys(t.settled||{}).forEach(function(fid){var v=t.settled[fid];if(typeof v==='string'&&RDATE.test(v)&&v>t.date&&rawEffect(t,fid))ev.push({d:v,ts:(t.ts||0)+1,k:'s',t:t,f:fid});});});
+  pays.forEach(function(t){ev.push({d:t.date,ts:t.ts||0,k:'p',t:t});});
+  inc.forEach(function(x){ev.push({d:x.date,ts:x.ts||0,k:'i',x:x});});
+  ev.sort(function(a,b){return a.d<b.d?-1:a.d>b.d?1:a.ts-b.ts;});
+  var exEffect=function(t,fid){var v=t.settled&&t.settled[fid];if(v&&!(typeof v==='string'&&RDATE.test(v)&&v>t.date))return 0;return rawEffect(t,fid);};
+  var dh=['Date','Tracker','What happened','Amount','Paid by','You spent','Income','Spent so far','Income so far','Owed to you','You owe'].concat(people.map(function(f){return f.name+' owes you';}));
+  var dd=[dh],run={},spentRun=0,incRun=0,day=null,daySp=0,dayIn=0,first=null;
+  people.forEach(function(f){run[f.id]=0;});
+  var totals2=function(){var o=0,w=0;people.forEach(function(f){if(run[f.id]>0)o+=run[f.id];else w-=run[f.id];});return [M(o),M(w)];};
+  var closeDay=function(){if(day==null)return;var tw=totals2();
+    dd.push([D(day),'','Day total','','',M(daySp),M(dayIn),M(spentRun),M(incRun),tw[0],tw[1]].concat(people.map(function(f){return M(run[f.id]);})));dd.push([]);daySp=0;dayIn=0;};
+  ev.forEach(function(e){
+    if(e.d!==day){closeDay();day=e.d;if(!first)first=e.d;}
+    var t=e.t,row;
+    if(e.k==='x'){var mine=shares(t).me||0;spentRun+=mine;daySp+=mine;people.forEach(function(f){run[f.id]+=exEffect(t,f.id);});
+      var who=Object.keys(t.split.parts).filter(function(k){return k!=='me';}).map(nameOf);
+      row=[D(e.d),tn(t.tracker),(t.desc||'Expense')+(who.length?' (with '+who.join(', ')+')':''),M(t.amount),nameOf(t.payer),M(mine),''];}
+    else if(e.k==='s'){var re=rawEffect(t,e.f);run[e.f]-=re;
+      row=[D(e.d),tn(t.tracker),re>0?nameOf(e.f)+' settled their share of '+(t.desc||'an expense'):'You settled your share of '+(t.desc||'an expense')+' with '+nameOf(e.f),M(Math.abs(re)),re>0?nameOf(e.f):'You','',''];}
+    else if(e.k==='p'){people.forEach(function(f){run[f.id]+=effect(t,f.id);});
+      row=[D(e.d),tn(t.tracker),(t.dir==='in'?nameOf(t.friend)+' paid you back':'You paid '+nameOf(t.friend))+(t.note?' ('+t.note+')':''),M(t.amount),t.dir==='in'?nameOf(t.friend):'You','',''];}
+    else{incRun+=e.x.amount;dayIn+=e.x.amount;row=[D(e.d),'',(e.x.desc||'Income')+' ('+incCatLabel(e.x.cat)+')',M(e.x.amount),'','',M(e.x.amount)];}
+    dd.push(row);});
+  closeDay();
+  var tw=totals2(),till='Till '+dfmt(today());
+  dd.push([till,'','Everything','','',M(spentRun),M(incRun),M(spentRun),M(incRun),tw[0],tw[1]].concat(people.map(function(f){return M(run[f.id]);})));
+  dd.push([]);
+  if(first)dd.push(['You spent '+num(spentRun)+' from '+dfmt(first)+' to '+dfmt(today())+(incRun?', and received '+num(incRun)+' in income':'')+'.']);
+  people.forEach(function(f){var b=run[f.id];dd.push([b>0?f.name+' owes you '+num(b)+'.':b<0?'You owe '+f.name+' '+num(-b)+'.':f.name+' is settled up with you.']);});
+  if(!ev.length)dd.push(['Nothing recorded yet.']);
+  var dCols=['D','F','G','H','I','J','K'];for(var j=0;j<people.length;j++)dCols.push(colL(11+j));
+  add(dd,'Day by day',[12,16,40,12,12,11,11,12,12,12,11].concat(people.map(function(){return 14;})),dCols);
   add(sm,'Summary',[24,16,12],['B']);
   add(e,'Expenses',[12,16,28,14,12,12,11,12].concat(inExp.map(function(){return 13;}),inExp.map(function(){return 15;}),[17]),eCols);
   add(ic,'Income',[12,28,12,12,17],['D']);add(p,'Paid back',[12,16,18,16,12,24,17],['E']);
   add(fh,'Friends',[20,20,16,13,14,14,12,10],['C','D','E','F','G']);add(tr,'Trackers',[22,10,14,14,12,10,17],['C','D','E']);
   /* one sheet per friend: everything with them, oldest first, and the running balance */
   var used={},sheetName=function(n){var b=String(n).replace(/[:\\\/?*\[\]]/g,' ').trim().slice(0,28)||'Friend',x=b,k=2;
-    while(used[x.toLowerCase()]||['summary','expenses','income','paid back','friends','trackers','_sync'].indexOf(x.toLowerCase())>=0)x=b.slice(0,26)+' '+(k++);used[x.toLowerCase()]=1;return x;};
+    while(used[x.toLowerCase()]||['day by day','summary','expenses','income','paid back','friends','trackers','_sync'].indexOf(x.toLowerCase())>=0)x=b.slice(0,26)+' '+(k++);used[x.toLowerCase()]=1;return x;};
   fr.forEach(function(f){var run=0,rows=[['Date','Tracker','What','Total amount','Paid by','Their share','Effect on balance','Settled on','Balance after']];
     S.txns.filter(function(t){return involves(t,f.id);}).sort(oldest).forEach(function(t){var ef=effect(t,f.id);run+=ef;
       if(t.type==='payment')rows.push([D(t.date),tn(t.tracker),(t.dir==='in'?'Paid you back':'You paid them')+(t.note?': '+t.note:''),M(t.amount),t.dir==='in'?f.name:'You','',M(ef),'',M(run)]);
@@ -1594,7 +1631,7 @@ if(CL){
 
 enter();render();
 /* ---------- automatic app updates ---------- */
-var APP_VERSION=9,updReady=false,swReg=null;
+var APP_VERSION=10,updReady=false,swReg=null;
 function busy(){return view==='add'||view==='edit'||view==='incform'||!!modal||!!payForm;}
 var updTarget=0;
 function applyUpdate(target){updTarget=target||updTarget;

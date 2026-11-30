@@ -52,6 +52,7 @@ The **Money** tab has **Spending** (your share of expenses, as before) and **Inc
 - **Phone, first time:** tap **Make a new file**. In Android's file screen, tap ☰ (or the folder name), choose **Drive**, pick a folder and tap **Save**. The Google Drive app has to be installed and signed in; it uploads the file. After every change the app updates `Finance.xlsx`.
 - **Computer:** install *Google Drive for desktop* (your Drive appears as the G: drive). In the Finance Windows app choose **Use an existing file** and pick `G:\My Drive\…\Finance.xlsx`.
 - **What's in it** (open it in Excel or Google Sheets any time):
+  - **Day by day** (opens first): for each day, everything that happened (expenses with who shared them, money paid back, settling up, income), then a **Day total** row: what you spent and received that day, and the running totals so far (spent, income, owed to you, you owe, and a column per friend showing how much they owe you). It ends with a *Till today* line and one sentence per friend, e.g. *Ali Khan owes you 400.*
   - **Summary:** this month's income, spending and what's left; owed to you / you owe; each friend's balance.
   - **Expenses:** every expense with date, tracker, description, category, amount, who paid, how it was split, your share, **a share column for each friend**, **a "settled on" date for each friend**, and when it was entered.
   - **Income** and **Paid back** (payments between you and friends, with notes).
