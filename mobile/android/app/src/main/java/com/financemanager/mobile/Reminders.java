@@ -18,9 +18,10 @@ import java.util.Set;
 /**
  * Two jobs on one alarm, so detection keeps up and nothing waits unnoticed:
  *
- * 1. Reminders. A transaction you were alerted about but haven't added or ignored is alerted again
- *    after 1 hour, 3 hours, then every 6 hours, for up to 3 days. Nothing between 10 PM and 8 AM:
- *    those wait until 8 AM. Several due at once give one alert ("3 transactions not added yet").
+ * 1. Reminders. A transaction you were alerted about but haven't added or ignored is alerted again,
+ *    by default after 1 hour and then every 6 hours, for up to 3 days, and not between 10 PM and 8 AM
+ *    (those wait until 8 AM). You can change all of this in Settings → Payment detection → Reminders.
+ *    Several due at once give one alert ("3 transactions not added yet").
  *    Adding or ignoring it in the app stops its reminders and clears its alert.
  *
  * 2. Keeping the notification reader connected. Battery savers (Realme, OPPO, Xiaomi, Vivo, Samsung)
@@ -32,9 +33,6 @@ import java.util.Set;
  */
 final class Reminders {
     static final String ACTION = "com.financemanager.mobile.REMIND";
-    /** Gaps before the 1st, 2nd and 3rd reminder; after that the last gap repeats. */
-    static final long[] GAPS = { 60 * 60_000L, 3 * 60 * 60_000L, 6 * 60 * 60_000L };
-    static final long GIVE_UP = 3 * 24 * 60 * 60_000L;
     static final long WATCHDOG = 15 * 60_000L;
     static final int QUIET_FROM = 22, QUIET_TO = 8;
 
@@ -42,7 +40,8 @@ final class Reminders {
 
     /** A new transaction was alerted: remind about it until it's answered. */
     static void track(Context ctx, JSONObject item) {
-        PendingStore.remindAdd(ctx, item, nextTime(System.currentTimeMillis(), 0));
+        if (!WatchPrefs.remindOn(ctx)) return;
+        PendingStore.remindAdd(ctx, item, nextTime(ctx, System.currentTimeMillis(), 0));
         schedule(ctx);
     }
 
@@ -53,9 +52,17 @@ final class Reminders {
         schedule(ctx);
     }
 
-    /** When the reminder after {@code sent} reminders is due, counting from {@code from}, moved out of quiet hours. */
-    static long nextTime(long from, int sent) {
-        long t = from + GAPS[Math.min(sent, GAPS.length - 1)];
+    static long nextTime(Context ctx, long from, int sent) {
+        return nextTime(from, sent, WatchPrefs.remindFirst(ctx) * 60_000L, WatchPrefs.remindEvery(ctx) * 3_600_000L, WatchPrefs.quiet(ctx));
+    }
+
+    /**
+     * When the reminder after {@code sent} reminders is due, counting from {@code from}: {@code first} after the
+     * alert, then every {@code every}; moved to 8 AM if it falls in quiet hours.
+     */
+    static long nextTime(long from, int sent, long first, long every, boolean quiet) {
+        long t = from + (sent == 0 ? first : every);
+        if (!quiet) return t;
         Calendar c = Calendar.getInstance();
         c.setTimeInMillis(t);
         int h = c.get(Calendar.HOUR_OF_DAY);
@@ -75,14 +82,17 @@ final class Reminders {
         rebind(ctx);
         final long now = System.currentTimeMillis();
         final JSONArray due = new JSONArray();
+        final boolean on = WatchPrefs.remindOn(ctx);
+        final long giveUp = WatchPrefs.remindDays(ctx) * 86_400_000L;
         PendingStore.editReminders(ctx, list -> {
             JSONArray keep = new JSONArray();
+            if (!on) return keep; /* reminders turned off: forget the waiting ones */
             for (int i = 0; i < list.length(); i++) {
                 JSONObject e = list.getJSONObject(i);
-                if (now - e.optLong("since", now) > GIVE_UP) continue;
+                if (now - e.optLong("since", now) > giveUp) continue;
                 if (e.optLong("next", 0) <= now) {
                     int n = e.optInt("n", 0) + 1;
-                    e.put("n", n).put("next", nextTime(now, n));
+                    e.put("n", n).put("last", now).put("next", nextTime(ctx, now, n));
                     due.put(e);
                 }
                 keep.put(e);
@@ -101,6 +111,36 @@ final class Reminders {
         } catch (Exception ignored) {
         }
         schedule(ctx);
+    }
+
+    /** Settings changed: re-time the waiting reminders from when they were last alerted, or drop them if turned off. */
+    static void settingsChanged(Context ctx) {
+        final boolean on = WatchPrefs.remindOn(ctx);
+        PendingStore.editReminders(ctx, list -> {
+            JSONArray keep = new JSONArray();
+            if (!on) return keep;
+            long now = System.currentTimeMillis();
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject e = list.getJSONObject(i);
+                int n = e.optInt("n", 0);
+                long from = n == 0 ? e.optLong("since", now) : e.optLong("last", now);
+                e.put("next", nextTime(ctx, from, n));
+                keep.put(e);
+            }
+            return keep;
+        });
+        schedule(ctx);
+    }
+
+    /** A sample reminder now, so you can see what it looks like and that alerts get through. */
+    static boolean test(Context ctx) {
+        try {
+            JSONObject item = new JSONObject().put("id", "test-reminder").put("amount", 150000).put("currency", "Rs")
+                .put("dir", "debit").put("merchant", "Test shop").put("originName", "Finance").put("time", System.currentTimeMillis());
+            return Notifier.remind(ctx, item, 1);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private static int waitingCount(Context ctx) {

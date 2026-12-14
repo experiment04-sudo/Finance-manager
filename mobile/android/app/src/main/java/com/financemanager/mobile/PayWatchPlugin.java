@@ -101,6 +101,12 @@ public class PayWatchPlugin extends Plugin {
         } catch (Exception e) {
             r.put("log", new JSArray());
         }
+        r.put("remindOn", WatchPrefs.remindOn(getContext()));
+        r.put("remindFirst", WatchPrefs.remindFirst(getContext()));
+        r.put("remindEvery", WatchPrefs.remindEvery(getContext()));
+        r.put("remindDays", WatchPrefs.remindDays(getContext()));
+        r.put("quiet", WatchPrefs.quiet(getContext()));
+        r.put("remindWaiting", PendingStore.editReminders(getContext(), l -> l).length());
         r.put("sdk", Build.VERSION.SDK_INT);
         call.resolve(r);
     }
@@ -217,6 +223,15 @@ public class PayWatchPlugin extends Plugin {
         if (call.hasOption("smsOn")) WatchPrefs.setSmsOn(getContext(), Boolean.TRUE.equals(call.getBoolean("smsOn")));
         if (call.hasOption("credits")) WatchPrefs.setCredits(getContext(), Boolean.TRUE.equals(call.getBoolean("credits")));
         if (call.hasOption("skipPersonal")) WatchPrefs.setSkipPersonal(getContext(), Boolean.TRUE.equals(call.getBoolean("skipPersonal")));
+        if (call.hasOption("remindOn") || call.hasOption("remindFirst") || call.hasOption("remindEvery") || call.hasOption("remindDays") || call.hasOption("quiet")) {
+            WatchPrefs.setRemind(getContext(),
+                call.hasOption("remindOn") ? call.getBoolean("remindOn") : null,
+                call.hasOption("remindFirst") ? call.getInt("remindFirst") : null,
+                call.hasOption("remindEvery") ? call.getInt("remindEvery") : null,
+                call.hasOption("remindDays") ? call.getInt("remindDays") : null,
+                call.hasOption("quiet") ? call.getBoolean("quiet") : null);
+            Reminders.settingsChanged(getContext());
+        }
         if (call.hasOption("apps")) {
             Set<String> s = new HashSet<>();
             try {
@@ -337,6 +352,14 @@ public class PayWatchPlugin extends Plugin {
             Reminders.keepWaiting(getContext(), ids);
             call.resolve();
         });
+    }
+
+    /** Posts a sample reminder now. */
+    @PluginMethod
+    public void testReminder(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("shown", Reminders.test(getContext()));
+        call.resolve(r);
     }
 
     @PluginMethod

@@ -1201,6 +1201,15 @@ function detectSettings(){
   var batOk=WS.battery||WS.batteryDone;
   h+='<div class="prow"><span class="grow"><span class="t">Keep running in background</span><span class="s">'+(WS.battery?'Android lets Finance run in the background':WS.batteryDone?'You’ve allowed background activity':'Some phones (Realme, OPPO, Xiaomi, Vivo) stop apps to save battery. Tap <b>Allow</b>; if your phone has its own <b>Allow background activity</b> switch and it’s on, tap <b>Already done</b>.')+'</span></span>'+(batOk?onOff(true,'OK'):'')+'</div>';
   if(!WS.battery)h+='<div class="btns" style="margin-top:4px">'+(WS.batteryDone?'<button class="btn sm" data-act="wbattery">Battery settings</button><button class="btn sm" data-act="wbatundo">Show warning again</button>':'<button class="btn sm pri" data-act="wbattery">Allow</button><button class="btn sm" data-act="wbatdone">Already done</button>')+'</div>';
+  h+='</div><h2>Reminders</h2><div class="card">';
+  h+='<div class="prow"><span class="grow"><span class="t">Remind me</span><span class="s">Alert again about transactions you haven’t added or ignored'+(WS.remindOn&&WS.remindWaiting?' · '+WS.remindWaiting+' waiting now':'')+'</span></span><button class="btn sm'+(WS.remindOn?'':' pri')+'" data-act="wopt" data-o="remindOn">'+(WS.remindOn?'On':'Off')+'</button></div>';
+  if(WS.remindOn){
+    h+=remRow('First reminder','After the payment alert','remindFirst');
+    h+=remRow('Then every','Until you add or ignore it','remindEvery');
+    h+=remRow('Stop after','Older ones stay in Inbox, without reminders','remindDays');
+    h+='<div class="prow"><span class="grow"><span class="t">Quiet at night</span><span class="s">No reminders 10 PM – 8 AM; they come at 8 AM</span></span><button class="btn sm" data-act="wopt" data-o="quiet">'+(WS.quiet?'On':'Off')+'</button></div>';
+    h+='<div class="note">'+esc(remSummary())+'</div>';}
+  h+='<div class="btns"><button class="btn sm" data-act="wremtest">Send a test reminder</button></div>';
   h+='</div><h2>Options</h2><div class="card">';
   h+='<div class="prow"><span class="grow"><span class="t">Money received</span><span class="s">Suggest income and friends paying you back</span></span><button class="btn sm" data-act="wopt" data-o="credits">'+(WS.credits?'On':'Off')+'</button></div>';
   h+='<div class="prow"><span class="grow"><span class="t">Skip SMS from phone numbers</span><span class="s">Messages from people, not banks</span></span><button class="btn sm" data-act="wopt" data-o="skipPersonal">'+(WS.skipPersonal?'On':'Off')+'</button></div>';
@@ -1210,6 +1219,11 @@ function detectSettings(){
     '<div class="note">Android lets an app see notifications as they arrive or while they’re still in the shade; ones you’d already cleared can’t be read. Past SMS can: use <b>Find past transactions</b>.</div></details>'+
     '<div class="hr-line"></div>'+checkBox()+'</div>';
   return h;}
+/* reminder choices: tap a setting to go to its next value (must match WatchPrefs.java) */
+var REM={remindFirst:[[30,'30 min'],[60,'1 hour'],[120,'2 hours'],[240,'4 hours']],remindEvery:[[3,'3 hours'],[6,'6 hours'],[12,'12 hours'],[24,'day']],remindDays:[[1,'1 day'],[3,'3 days'],[7,'7 days']]};
+function remLabel(k,v){var o=REM[k].filter(function(x){return x[0]===v;})[0];return o?o[1]:String(v);}
+function remRow(t,sub,k){return '<div class="prow"><span class="grow"><span class="t">'+esc(t)+'</span><span class="s">'+esc(sub)+'</span></span><button class="btn sm" data-act="wremcyc" data-o="'+k+'">'+esc(remLabel(k,WS[k]))+'</button></div>';}
+function remSummary(){return 'A payment you haven’t answered is alerted again after '+remLabel('remindFirst',WS.remindFirst)+', then every '+remLabel('remindEvery',WS.remindEvery)+', for up to '+remLabel('remindDays',WS.remindDays)+(WS.quiet?', never at night.':'.');}
 function detectLog(){var lg=(WS&&WS.log||[]).slice().reverse();
   return '<details class="rvmsg" style="margin-top:0"><summary>Detection log'+(lg.length?' · '+lg.length:'')+'</summary><div class="note">What happened with each message from your watched apps and bank SMS. No amounts or message text.</div>'+
     (lg.length?'<div class="list">'+lg.map(function(e){return '<div class="row" style="cursor:default"><span class="grow"><span class="t">'+esc(e.from||'')+'</span><span class="s">'+esc(e.what||'')+'</span></span><span class="s" style="white-space:nowrap">'+esc(agoT(Number(e.t)||0))+'</span></div>';}).join('')+'</div><div class="btns"><button class="btn sm" data-act="wlogclear">Clear log</button></div>'
@@ -1385,6 +1399,8 @@ function payAct(a,el,id){var it;
   case 'skclear':PAY.skipped=[];persist();render();return true;
   case 'wapps':openApps();return true;
   case 'wappt':var pk=el.dataset.pkg;APPSEL[pk]=!APPSEL[pk];var al=document.getElementById('applist');if(al){var y=al.scrollTop;al.innerHTML=appsModal();al.scrollTop=y;}return true;
+  case 'wremcyc':var k=el.dataset.o,ch=REM[k],ix=ch.map(function(x){return x[0];}).indexOf(WS[k]),o2={};o2[k]=ch[(ix+1)%ch.length][0];nat('PayWatch','setOptions',o2).then(function(s){WS=s;render();});return true;
+  case 'wremtest':nat('PayWatch','testReminder').then(function(r){toast(r&&r.shown?'Test reminder sent. Check your notifications.':'Couldn’t show it: allow notifications for Finance first.');},function(){toast('Couldn’t send a test reminder.');});return true;
   case 'wopt':var on={};on[el.dataset.o]=!WS[el.dataset.o];nat('PayWatch','setOptions',on).then(function(s){WS=s;render();});return true;
   case 'wscan':SCANNING=true;render();nat('PayWatch','scanSms',{days:Number(el.dataset.d)}).then(function(r){SCANNING=false;var n=addItems(r.items),all=(r.items||[]).length;if(n)persist();
       toast(all?'Found '+all+' transaction'+(all===1?'':'s')+(n<all?', '+n+' new':'')+'.':'Nothing found in that period.');if(n)go('review');else render();},
