@@ -147,7 +147,9 @@ function sanitizeState(d){
     var st={};if(t.settled&&typeof t.settled==='object')Object.keys(t.settled).forEach(function(k){if(RID.test(k)&&t.settled[k])st[k]=typeof t.settled[k]==='string'?t.settled[k].slice(0,10):true;});
     o.txns.push(withU({id:t.id,type:'expense',tracker:tr,desc:sstr(t.desc,120),cat:sstr(t.cat,20),amount:t.amount,date:t.date,payer:t.payer,split:{mode:t.split.mode,parts:parts},settled:st,ts:snum(t.ts)},t));});
   (Array.isArray(d.income)?d.income:[]).forEach(function(x){if(!x||!RID.test(x.id)||!samt(x.amount)||!RDATE.test(x.date))return;
-    o.income.push(withU({id:x.id,amount:x.amount,desc:sstr(x.desc,80),cat:sstr(x.cat,20),date:x.date,ts:snum(x.ts)},x));});
+    var ir={id:x.id,amount:x.amount,desc:sstr(x.desc,80),cat:sstr(x.cat,20),date:x.date,ts:snum(x.ts)};
+    if(typeof x.tracker==='string'&&RID.test(x.tracker))ir.tracker=x.tracker;  /* which tracker it belongs to (optional) */
+    o.income.push(withU(ir,x));});
   if(d.dead&&typeof d.dead==='object')Object.keys(d.dead).forEach(function(k){if(/^[ftxci]_[a-z0-9]{1,24}$/.test(k)&&typeof d.dead[k]==='number'&&isFinite(d.dead[k]))o.dead[k]=d.dead[k];});
   return o;
 }
@@ -333,7 +335,12 @@ if(V&&V.bio&&NATIVE&&!failWait())setTimeout(tryBio,250);
    ===================================================================================== */
 function startApp(B0){
 var PAY=sanitizePay(B0.pay);
-function persist(){var p=saveData(function(){return{S:S,pay:PAY};});autoTick();return p;}
+function persist(){var p=saveData(function(){return{S:S,pay:PAY};});autoTick();syncWaiting();return p;}
+/* tells Android which detected transactions are still waiting in Inbox, so it stops reminding you about the ones you added or ignored */
+var waitSig=null,waitT=null;
+function syncWaiting(){if(!NATIVE||LOCKING||typeof PAY==='undefined'||!PAY||!PAY.queue)return;clearTimeout(waitT);waitT=setTimeout(function(){
+  if(LOCKING)return;var ids=PAY.queue.map(function(q){return q.id;}),sig=ids.join(',');if(sig===waitSig)return;
+  nat('PayWatch','setWaiting',{ids:ids}).then(function(){waitSig=sig;},function(){});},300);}
 /* ---------- local storage ---------- */
 function blank(){return{v:2,currency:'Rs',cfgU:0,friends:[],trackers:[],txns:[],income:[],dead:{},updatedAt:0};}
 function uid(){return Math.random().toString(36).slice(2,9).replace(/[^a-z0-9]/g,'x');}
@@ -543,6 +550,8 @@ function vTracker(){
   var h='<button class="back" data-act="go" data-h="home">‹ Trackers</button>';
   h+='<div class="title"><h3>'+esc(tr.name)+(tr.archived?' <span class="tag">archived</span>':'')+'</h3><button class="btn sm" data-act="tmenu">•••</button></div>';
   h+='<div class="stats"><div class="card stat"><div class="l">Owed to you</div><div class="v pos">'+fmt(tt.owed)+'</div></div><div class="card stat"><div class="l">You owe</div><div class="v neg">'+fmt(tt.owe)+'</div></div></div>';
+  var tInc=S.income.filter(function(x){return x.tracker===tr.id;}),tIncM=tInc.filter(function(x){return x.date.slice(0,7)===today().slice(0,7);}).reduce(function(a,x){return a+x.amount;},0);
+  if(tInc.length)h+='<button class="card row" style="margin-top:10px;width:100%" data-act="inctr" data-t="'+tr.id+'" data-go="1"><span class="grow"><span class="t">Income in this tracker</span><span class="s">This month '+fmt(tIncM)+' · all time '+fmt(tInc.reduce(function(a,x){return a+x.amount;},0))+'</span></span><span class="amt pos">›</span></button>';
   h+='<div class="btns"><a class="btn pri" href="#add-'+tr.id+'">+ Add expense</a><button class="btn" data-act="xlsx" data-id="'+tr.id+'">Export to Excel</button></div>';
   var open=S.friends.filter(function(f){return tt.b[f.id];}).sort(function(x,y){return Math.abs(tt.b[y.id])-Math.abs(tt.b[x.id]);});
   var all=txIn(tr.id);
@@ -1124,49 +1133,64 @@ var INCAT={};INCATS.forEach(function(c){INCAT[c[0]]=c[1];});
 var incForm=null;
 function incById(id){return S.income.filter(function(x){return x.id===id;})[0]||null;}
 function moneySeg(cur){return '<div class="seg" style="margin:4px 0 12px"><button class="'+(cur==='me'?'on':'')+'" data-act="go" data-h="me">Spending</button><button class="'+(cur==='income'?'on':'')+'" data-act="go" data-h="income">Income</button></div>';}
-function incRows(month){return S.income.filter(function(x){return month==='all'||x.date.slice(0,7)===month;}).slice().sort(function(a,b){return a.date<b.date?1:a.date>b.date?-1:(b.ts||0)-(a.ts||0);});}
+/* income can belong to a tracker: incTr is the Income tab's tracker filter ('all', '' = no tracker, or a tracker id) */
+var incTr='all';
+function incTrOk(x){if(incTr==='all')return true;if(incTr==='')return !x.tracker||!tracker(x.tracker);return x.tracker===incTr;}
+function incTrName(id){var t=id?tracker(id):null;return t?t.name:'No tracker';}
+function incRows(month){return S.income.filter(function(x){return (month==='all'||x.date.slice(0,7)===month)&&incTrOk(x);}).slice().sort(function(a,b){return a.date<b.date?1:a.date>b.date?-1:(b.ts||0)-(a.ts||0);});}
 function vIncome(){
   var months={};months[today().slice(0,7)]=1;S.income.forEach(function(x){months[x.date.slice(0,7)]=1;});
   var ml=Object.keys(months).sort().reverse();if(meMonth!=='all'&&!months[meMonth])meMonth=ml[0];
   var rows=incRows(meMonth),total=rows.reduce(function(a,x){return a+x.amount;},0);
-  var spent=myRows(meMonth).reduce(function(a,r){return a+r.mine;},0),left=total-spent;
+  var spent=myRows(meMonth).filter(function(r){return incTr==='all'||incTr===''||r.t.tracker===incTr;}).reduce(function(a,r){return a+r.mine;},0),left=total-spent;
+  if(incTr!=='all'&&incTr!==''&&!tracker(incTr))incTr='all';
+  var trs=S.trackers.filter(function(t){return !t.archived||S.income.some(function(x){return x.tracker===t.id;});});
   var h=moneySeg('income')+'<div class="chips scroll">'+ml.concat(['all']).map(function(m){return '<button class="chip'+(meMonth===m?' on':'')+'" data-act="mmonth" data-m="'+m+'">'+monthName(m)+'</button>';}).join('')+'</div>';
-  h+='<div class="card hero" style="margin-top:12px"><div class="s">Income · '+esc(monthName(meMonth))+'</div><div class="v">'+fmt(total)+'</div>'+
+  if(trs.length)h+='<div class="chips scroll" style="margin-top:8px">'+[['all','All trackers']].concat(trs.map(function(t){return [t.id,t.name];})).concat(S.income.some(function(x){return !x.tracker||!tracker(x.tracker);})?[['','No tracker']]:[]).map(function(c){return '<button class="chip'+(incTr===c[0]?' on':'')+'" data-act="inctr" data-t="'+esc(c[0])+'">'+esc(c[1])+'</button>';}).join('')+'</div>';
+  h+='<div class="card hero" style="margin-top:12px"><div class="s">Income · '+(incTr==='all'?'':esc(incTrName(incTr))+' · ')+esc(monthName(meMonth))+'</div><div class="v">'+fmt(total)+'</div>'+
     '<div class="s" style="margin-top:4px">Spent on yourself '+fmt(spent)+' · '+(left>=0?'left over ':'over by ')+'<b class="'+(left>=0?'pos':'neg')+'">'+fmt(left)+'</b></div>'+
     '<div class="btns"><button class="btn pri" data-act="go" data-h="inc-new">Add income</button>'+(rows.length?'<button class="btn" data-act="incexport">Export to Excel</button>':'')+'</div></div>';
   if(!rows.length)return h+'<div class="card empty" style="margin-top:12px">No income recorded for this period. Add your salary or other money you receive, or add it from Inbox when money arrives.</div>';
   var byC={};rows.forEach(function(x){var c=x.cat||'other';if(!byC[c])byC[c]={v:0,label:esc(INCAT[c]||'Other')};byC[c].v+=x.amount;});
+  if(incTr==='all'){var byT={};rows.forEach(function(x){var k=x.tracker&&tracker(x.tracker)?x.tracker:'';if(!byT[k])byT[k]={v:0,label:esc(incTrName(k))};byT[k].v+=x.amount;});
+    if(Object.keys(byT).length>1||!byT[''])h+='<h2>By tracker</h2>'+bars(byT,total);}
   if(Object.keys(byC).length>1)h+='<h2>By type</h2>'+bars(byC,total);
-  h+='<h2>Received</h2>'+capped(rows,function(x){return '<button class="row" data-act="go" data-h="inc-'+x.id+'"><span class="av sq">'+initial(x.desc||INCAT[x.cat]||'I')+'</span><span class="grow"><span class="t">'+esc(x.desc||INCAT[x.cat]||'Income')+'</span><span class="s">'+dfmt(x.date)+' · '+esc(INCAT[x.cat]||'Other')+'</span></span><span class="amt pos">+'+fmt(x.amount)+'</span></button>';});
+  h+='<h2>Received</h2>'+capped(rows,function(x){return '<button class="row" data-act="go" data-h="inc-'+x.id+'"><span class="av sq">'+initial(x.desc||INCAT[x.cat]||'I')+'</span><span class="grow"><span class="t">'+esc(x.desc||INCAT[x.cat]||'Income')+'</span><span class="s">'+dfmt(x.date)+' · '+esc(INCAT[x.cat]||'Other')+(incTr==='all'&&x.tracker&&tracker(x.tracker)?' · '+esc(tracker(x.tracker).name):'')+'</span></span><span class="amt pos">+'+fmt(x.amount)+'</span></button>';});
   return h;}
-function newInc(){return{id:null,amount:'',desc:'',date:today(),cat:'',payRef:null};}
+function defIncTr(){if(incTr!=='all'&&incTr!==''&&tracker(incTr))return incTr;var act=activeTrackers();return act.length===1?act[0].id:'';}
+function newInc(){return{id:null,amount:'',desc:'',date:today(),cat:'',tracker:defIncTr(),payRef:null};}
 function vIncForm(){
   if(P.inc==='new'){if(!incForm||incForm.id)incForm=newInc();}
-  else{var x=incById(P.inc);if(!x){incForm=null;return vIncome();}if(!incForm||incForm.id!==x.id)incForm={id:x.id,amount:cStr(x.amount),desc:x.desc,date:x.date,cat:x.cat,payRef:null};}
+  else{var x=incById(P.inc);if(!x){incForm=null;return vIncome();}if(!incForm||incForm.id!==x.id)incForm={id:x.id,amount:cStr(x.amount),desc:x.desc,date:x.date,cat:x.cat,tracker:x.tracker||'',payRef:null};}
   var f=incForm,src=f.payRef?itemById(f.payRef):null;
   var h='<div class="ftop"><span class="side"><button class="tlink" data-act="go" data-h="income">‹ Income</button></span><h3>'+(f.id?'Edit income':'New income')+'</h3><span class="side r">'+(f.id?'<button class="tlink danger" data-act="incdel">Delete</button>':'')+'</span></div>';
   if(src)h+='<div class="card srcnote"><span class="s">Found in <b>'+esc(appLabel(src))+'</b>. Check the amount and where it came from.</span></div>';
   h+='<div class="card hcard"><div class="amtrow"><span class="cur">'+esc(S.currency||'')+'</span><input class="big" data-i="amount" inputmode="decimal" placeholder="0" value="'+esc(f.amount)+'" aria-label="Amount"></div>';
   h+='<input class="plain" data-i="desc" placeholder="Where from? e.g. Salary, Ahmed" value="'+esc(f.desc)+'" maxlength="80" aria-label="Where it came from">';
   h+='<div class="meta"><input type="date" class="pill" data-i="date" value="'+esc(f.date)+'" aria-label="Date"></div></div>';
-  h+='<div class="sec"><div class="sl">Type</div><div class="chips scroll" id="incchips">'+incChips()+'</div></div><div style="height:84px"></div>';
+  h+='<div class="sec"><div class="sl">Type</div><div class="chips scroll" id="incchips">'+incChips()+'</div></div>';
+  h+='<div class="sec"><div class="sl">Tracker</div><div class="chips scroll" id="inctrchips">'+incTrChips()+'</div></div><div style="height:84px"></div>';
   h+='<div class="savebar"><div class="in"><button class="btn" data-act="go" data-h="income">Cancel</button><button class="btn pri" data-act="incsave">'+(f.id?'Save changes':'Save income')+'</button></div></div>';
   return h;}
+function incTrChips(){var cur=incForm&&incForm.tracker||'';
+  var list=S.trackers.filter(function(t){return !t.archived||t.id===cur;});
+  return [['','None']].concat(list.map(function(t){return [t.id,t.name];})).map(function(c){return '<button class="chip'+(cur===c[0]?' on':'')+'" data-act="itr" data-t="'+esc(c[0])+'">'+esc(c[1])+'</button>';}).join('');}
 function incChips(){return INCATS.map(function(c){return '<button class="chip'+(incForm&&incForm.cat===c[0]?' on':'')+'" data-act="icat" data-c="'+c[0]+'">'+c[1]+'</button>';}).join('');}
 function guessIncCat(s){s=String(s||'');return /salary|payroll|wages|stipend/i.test(s)?'salary':/refund|reversal|reversed|cashback/i.test(s)?'refund':'';}
-function startIncome(it){incForm={id:null,amount:it.amount>0?cStr(it.amount):'',desc:cleanName(it.merchant).slice(0,80),date:localDate(it.time),cat:guessIncCat(it.text),payRef:it.id};go('inc-new');}
+function startIncome(it){incForm={id:null,amount:it.amount>0?cStr(it.amount):'',desc:cleanName(it.merchant).slice(0,80),date:localDate(it.time),cat:guessIncCat(it.text),tracker:defIncTr(),payRef:it.id};go('inc-new');}
 function saveIncome(){var f=incForm;if(!f)return;var amt=toC(f.amount);if(!(amt>0)){toast('Enter an amount.');return;}
   var old=f.id?incById(f.id):null,rec={id:f.id||uid(),amount:amt,desc:String(f.desc||'').trim().slice(0,80),cat:f.cat||'',date:f.date||today(),ts:old?old.ts:Date.now()};
+  if(f.tracker&&tracker(f.tracker))rec.tracker=f.tracker;
   if(old){rec.u=old.u;S.income[S.income.indexOf(old)]=rec;}else S.income.push(rec);
   if(f.payRef)payDone(f.payRef,'income');
   meMonth=rec.date.slice(0,7);incForm=null;commit();toast(old?'Income updated':'Income saved');go('income');}
 function exportIncome(){loadXLSX().then(function(X){var rows=incRows(meMonth).slice().reverse(),M=function(c){return Math.round(c)/100;};
-  var a=[['Date','From','Type','Amount']];rows.forEach(function(x){a.push([new Date(x.date+'T12:00:00'),x.desc||'',INCAT[x.cat]||'Other',M(x.amount)]);});
-  var n=a.length;a.push(['Total','','',{t:'n',v:M(rows.reduce(function(s,x){return s+x.amount;},0)),f:'SUM(D2:D'+n+')'}]);
-  var ws=X.utils.aoa_to_sheet(a,{cellDates:true});ws['!cols']=[{wch:12},{wch:28},{wch:14},{wch:13}];
+  var a=[['Date','From','Type','Tracker','Amount']];rows.forEach(function(x){a.push([new Date(x.date+'T12:00:00'),x.desc||'',INCAT[x.cat]||'Other',x.tracker&&tracker(x.tracker)?tracker(x.tracker).name:'',M(x.amount)]);});
+  var n=a.length;a.push(['Total','','','',{t:'n',v:M(rows.reduce(function(s,x){return s+x.amount;},0)),f:'SUM(E2:E'+n+')'}]);
+  var ws=X.utils.aoa_to_sheet(a,{cellDates:true});ws['!cols']=[{wch:12},{wch:28},{wch:14},{wch:18},{wch:13}];
   for(var k in ws){if(k[0]==='!')continue;var c=ws[k];if(c.t==='n')c.z='#,##0.00';if(c.t==='d')c.z='dd mmm yyyy';}
   var wb=X.utils.book_new();X.utils.book_append_sheet(wb,ws,'Income');
-  return saveFile('Income - '+monthName(meMonth)+'.xlsx',new Blob([X.write(wb,{bookType:'xlsx',type:'array'})]));},function(){toast('Couldn’t load the Excel tool.');});}
+  return saveFile('Income - '+(incTr==='all'?'':incTrName(incTr)+' - ')+monthName(meMonth)+'.xlsx',new Blob([X.write(wb,{bookType:'xlsx',type:'array'})]));},function(){toast('Couldn’t load the Excel tool.');});}
 
 /* native watcher status (Android) */
 var WS=null,BIO=null,APPS=null,APPSEL=null,APPQ='',SCANNING=false;
@@ -1196,8 +1220,18 @@ function detectSettings(){
   var batOk=WS.battery||WS.batteryDone;
   h+='<div class="prow"><span class="grow"><span class="t">Keep running in background</span><span class="s">'+(WS.battery?'Android lets Finance run in the background':WS.batteryDone?'You’ve allowed background activity':'Some phones (Realme, OPPO, Xiaomi, Vivo) stop apps to save battery. Tap <b>Allow</b>; if your phone has its own <b>Allow background activity</b> switch and it’s on, tap <b>Already done</b>.')+'</span></span>'+(batOk?onOff(true,'OK'):'')+'</div>';
   if(!WS.battery)h+='<div class="btns" style="margin-top:4px">'+(WS.batteryDone?'<button class="btn sm" data-act="wbattery">Battery settings</button><button class="btn sm" data-act="wbatundo">Show warning again</button>':'<button class="btn sm pri" data-act="wbattery">Allow</button><button class="btn sm" data-act="wbatdone">Already done</button>')+'</div>';
+  h+='</div><h2>Reminders</h2><div class="card">';
+  h+='<div class="prow"><span class="grow"><span class="t">Remind me</span><span class="s">Alert again about transactions you haven’t added or ignored'+(WS.remindOn&&WS.remindWaiting?' · '+WS.remindWaiting+' waiting now':'')+'</span></span><button class="btn sm'+(WS.remindOn?'':' pri')+'" data-act="wopt" data-o="remindOn">'+(WS.remindOn?'On':'Off')+'</button></div>';
+  if(WS.remindOn){
+    h+=remRow('First reminder','After the payment alert','remindFirst');
+    h+=remRow('Then every','Until you add or ignore it','remindEvery');
+    h+=remRow('Stop after','Older ones stay in Inbox, without reminders','remindDays');
+    h+='<div class="prow"><span class="grow"><span class="t">Quiet at night</span><span class="s">No reminders 10 PM – 8 AM; they come at 8 AM</span></span><button class="btn sm" data-act="wopt" data-o="quiet">'+(WS.quiet?'On':'Off')+'</button></div>';
+    h+='<div class="note">'+esc(remSummary())+'</div>';}
+  h+='<div class="btns"><button class="btn sm" data-act="wremtest">Send a test reminder</button></div>';
   h+='</div><h2>Options</h2><div class="card">';
   h+='<div class="prow"><span class="grow"><span class="t">Money received</span><span class="s">Suggest income and friends paying you back</span></span><button class="btn sm" data-act="wopt" data-o="credits">'+(WS.credits?'On':'Off')+'</button></div>';
+  h+='<div class="prow"><span class="grow"><span class="t">Possible transactions</span><span class="s">Alert me when a message looks like money moved but the app couldn’t read all of it</span></span><button class="btn sm" data-act="wopt" data-o="maybe">'+(WS.maybe?'On':'Off')+'</button></div>';
   h+='<div class="prow"><span class="grow"><span class="t">Skip SMS from phone numbers</span><span class="s">Messages from people, not banks</span></span><button class="btn sm" data-act="wopt" data-o="skipPersonal">'+(WS.skipPersonal?'On':'Off')+'</button></div>';
   h+='<div class="sl" style="margin-top:14px">Find past transactions in your SMS</div><div class="btns" style="margin-top:0">'+[7,30,90].map(function(d){return '<button class="btn sm" data-act="wscan" data-d="'+d+'"'+(SCANNING?' disabled':'')+'>'+(d===7?'Last week':'Last '+d+' days')+'</button>';}).join('')+'</div>';
   h+='</div><h2>Troubleshooting</h2><div class="card">'+detectLog()+
@@ -1205,6 +1239,11 @@ function detectSettings(){
     '<div class="note">Android lets an app see notifications as they arrive or while they’re still in the shade; ones you’d already cleared can’t be read. Past SMS can: use <b>Find past transactions</b>.</div></details>'+
     '<div class="hr-line"></div>'+checkBox()+'</div>';
   return h;}
+/* reminder choices: tap a setting to go to its next value (must match WatchPrefs.java) */
+var REM={remindFirst:[[30,'30 min'],[60,'1 hour'],[120,'2 hours'],[240,'4 hours']],remindEvery:[[3,'3 hours'],[6,'6 hours'],[12,'12 hours'],[24,'day']],remindDays:[[1,'1 day'],[3,'3 days'],[7,'7 days']]};
+function remLabel(k,v){var o=REM[k].filter(function(x){return x[0]===v;})[0];return o?o[1]:String(v);}
+function remRow(t,sub,k){return '<div class="prow"><span class="grow"><span class="t">'+esc(t)+'</span><span class="s">'+esc(sub)+'</span></span><button class="btn sm" data-act="wremcyc" data-o="'+k+'">'+esc(remLabel(k,WS[k]))+'</button></div>';}
+function remSummary(){return 'A payment you haven’t answered is alerted again after '+remLabel('remindFirst',WS.remindFirst)+', then every '+remLabel('remindEvery',WS.remindEvery)+', for up to '+remLabel('remindDays',WS.remindDays)+(WS.quiet?', never at night.':'.');}
 function detectLog(){var lg=(WS&&WS.log||[]).slice().reverse();
   return '<details class="rvmsg" style="margin-top:0"><summary>Detection log'+(lg.length?' · '+lg.length:'')+'</summary><div class="note">What happened with each message from your watched apps and bank SMS. No amounts or message text.</div>'+
     (lg.length?'<div class="list">'+lg.map(function(e){return '<div class="row" style="cursor:default"><span class="grow"><span class="t">'+esc(e.from||'')+'</span><span class="s">'+esc(e.what||'')+'</span></span><span class="s" style="white-space:nowrap">'+esc(agoT(Number(e.t)||0))+'</span></div>';}).join('')+'</div><div class="btns"><button class="btn sm" data-act="wlogclear">Clear log</button></div>'
@@ -1354,6 +1393,8 @@ function payAct(a,el,id){var it;
   case 'rvdrop':payDone(id,'ignored');persist();toast('Ignored');render();return true;
   case 'rvclear':ask('Ignore all '+PAY.queue.length+'?','They move to Last 7 days as ignored. Nothing else changes.','Ignore all',function(){PAY.queue.slice().forEach(function(q){payDone(q.id,'ignored');});persist();});return true;
   case 'nagoff':PAY.nagAt=Date.now();persist();render();return true;
+  case 'itr':if(incForm){incForm.tracker=el.dataset.t||'';var itc=document.getElementById('inctrchips');if(itc)itc.innerHTML=incTrChips();}return true;
+  case 'inctr':incTr=el.dataset.t;if(el.dataset.go)go('income');else render();return true;
   case 'icat':if(incForm){incForm.cat=incForm.cat===el.dataset.c?'':el.dataset.c;var ic=document.getElementById('incchips');if(ic)ic.innerHTML=incChips();}return true;
   case 'incsave':saveIncome();return true;
   case 'incdel':var x=incForm&&incById(incForm.id);if(x)ask('Delete this income?','This can’t be undone.','Delete',function(){S.income=S.income.filter(function(y){return y!==x;});incForm=null;commit();go('income');},true);return true;
@@ -1380,6 +1421,8 @@ function payAct(a,el,id){var it;
   case 'skclear':PAY.skipped=[];persist();render();return true;
   case 'wapps':openApps();return true;
   case 'wappt':var pk=el.dataset.pkg;APPSEL[pk]=!APPSEL[pk];var al=document.getElementById('applist');if(al){var y=al.scrollTop;al.innerHTML=appsModal();al.scrollTop=y;}return true;
+  case 'wremcyc':var k=el.dataset.o,ch=REM[k],ix=ch.map(function(x){return x[0];}).indexOf(WS[k]),o2={};o2[k]=ch[(ix+1)%ch.length][0];nat('PayWatch','setOptions',o2).then(function(s){WS=s;render();});return true;
+  case 'wremtest':nat('PayWatch','testReminder').then(function(r){toast(r&&r.shown?'Test reminder sent. Check your notifications.':'Couldn’t show it: allow notifications for Finance first.');},function(){toast('Couldn’t send a test reminder.');});return true;
   case 'wopt':var on={};on[el.dataset.o]=!WS[el.dataset.o];nat('PayWatch','setOptions',on).then(function(s){WS=s;render();});return true;
   case 'wscan':SCANNING=true;render();nat('PayWatch','scanSms',{days:Number(el.dataset.d)}).then(function(r){SCANNING=false;var n=addItems(r.items),all=(r.items||[]).length;if(n)persist();
       toast(all?'Found '+all+' transaction'+(all===1?'':'s')+(n<all?', '+n+' new':'')+'.':'Nothing found in that period.');if(n)go('review');else render();},
@@ -1421,7 +1464,7 @@ root.addEventListener('input',function(e){var t=e.target;
   if(t.id==='appq'){APPQ=t.value;var al=document.getElementById('applist');if(al)al.innerHTML=appsModal();}
   if(t.dataset&&t.dataset.i&&incForm){incForm[t.dataset.i]=t.value;if(t.dataset.i==='amount')fitAmt();}});
 onSaveError=function(e){toast(/quota|full/i.test(String(e&&(e.name+e.message)))?'Phone storage is full, couldn’t save.':'Couldn’t save your last change. Try again.');};
-pruneHist();
+pruneHist();syncWaiting();
 if(B0.notice)setTimeout(function(){modal={title:'Restored from backup',body:'<div class="s">'+esc(B0.notice)+'</div>'};render();},200);
 
 /* =====================================================================================
@@ -1470,8 +1513,8 @@ function xlBuild(X){
     row.push(T(t.ts));e.push(row);});
   var p=[['Date','Tracker','Friend','What','Amount','Note','Added']];
   pays.forEach(function(t){p.push([D(t.date),tn(t.tracker),nameOf(t.friend),t.dir==='in'?'Paid you back':'You paid them',M(t.amount),t.note||'',T(t.ts)]);});
-  var ic=[['Date','From / description','Type','Amount','Added']];
-  inc.forEach(function(x){ic.push([D(x.date),x.desc||'Income',incCatLabel(x.cat),M(x.amount),T(x.ts)]);});
+  var ic=[['Date','From / description','Type','Amount','Added','Tracker']];
+  inc.forEach(function(x){ic.push([D(x.date),x.desc||'Income',incCatLabel(x.cat),M(x.amount),T(x.ts),x.tracker&&tracker(x.tracker)?tracker(x.tracker).name:'']);});
   /* each friend, tracker by tracker: what they paid, their share, payments, and the balance (+ = they owe you) */
   var fh=[['Friend','Tracker','Paid for the group','Their share','Paid you back','You paid them','Balance','Status']],status=function(b){return b>0?'Owes you':b<0?'You owe':'Settled';};
   var fTot={};
@@ -1528,7 +1571,7 @@ function xlBuild(X){
       row=[D(e.d),tn(t.tracker),re>0?nameOf(e.f)+' settled their share of '+(t.desc||'an expense'):'You settled your share of '+(t.desc||'an expense')+' with '+nameOf(e.f),M(Math.abs(re)),re>0?nameOf(e.f):'You','',''];}
     else if(e.k==='p'){people.forEach(function(f){run[f.id]+=effect(t,f.id);});
       row=[D(e.d),tn(t.tracker),(t.dir==='in'?nameOf(t.friend)+' paid you back':'You paid '+nameOf(t.friend))+(t.note?' ('+t.note+')':''),M(t.amount),t.dir==='in'?nameOf(t.friend):'You','',''];}
-    else{incRun+=e.x.amount;dayIn+=e.x.amount;row=[D(e.d),'',(e.x.desc||'Income')+' ('+incCatLabel(e.x.cat)+')',M(e.x.amount),'','',M(e.x.amount)];}
+    else{incRun+=e.x.amount;dayIn+=e.x.amount;row=[D(e.d),e.x.tracker&&tracker(e.x.tracker)?tracker(e.x.tracker).name:'',(e.x.desc||'Income')+' ('+incCatLabel(e.x.cat)+')',M(e.x.amount),'','',M(e.x.amount)];}
     dd.push(row);});
   closeDay();
   var tw=totals2(),till='Till '+dfmt(today());
@@ -1541,7 +1584,7 @@ function xlBuild(X){
   add(dd,'Day by day',[12,16,40,12,12,11,11,12,12,12,11].concat(people.map(function(){return 14;})),dCols);
   add(sm,'Summary',[24,16,12],['B']);
   add(e,'Expenses',[12,16,28,14,12,12,11,12].concat(inExp.map(function(){return 13;}),inExp.map(function(){return 15;}),[17]),eCols);
-  add(ic,'Income',[12,28,12,12,17],['D']);add(p,'Paid back',[12,16,18,16,12,24,17],['E']);
+  add(ic,'Income',[12,28,12,12,17,18],['D']);add(p,'Paid back',[12,16,18,16,12,24,17],['E']);
   add(fh,'Friends',[20,20,16,13,14,14,12,10],['C','D','E','F','G']);add(tr,'Trackers',[22,10,14,14,12,10,17],['C','D','E']);
   /* one sheet per friend: everything with them, oldest first, and the running balance */
   var used={},sheetName=function(n){var b=String(n).replace(/[:\\\/?*\[\]]/g,' ').trim().slice(0,28)||'Friend',x=b,k=2;
@@ -1582,7 +1625,7 @@ function xlSync(manual){var a=A();
     if(manual)toast(a.fileErr);
   }).then(function(){XSYNC=false;persistQuiet();if(xAgain){xAgain=false;xlTick();}cloudRender();});}
 /* saving settings about the file itself must not start another sync */
-function persistQuiet(){saveData(function(){return{S:S,pay:PAY};});}
+function persistQuiet(){saveData(function(){return{S:S,pay:PAY};});syncWaiting();}
 
 function xlChoose(mode){allowAway();
   CL('pickFile',{mode:mode}).then(function(r){var a=A();
@@ -1631,7 +1674,7 @@ if(CL){
 
 enter();render();
 /* ---------- automatic app updates ---------- */
-var APP_VERSION=10,updReady=false,swReg=null;
+var APP_VERSION=11,updReady=false,swReg=null;
 function busy(){return view==='add'||view==='edit'||view==='incform'||!!modal||!!payForm;}
 var updTarget=0;
 function applyUpdate(target){updTarget=target||updTarget;

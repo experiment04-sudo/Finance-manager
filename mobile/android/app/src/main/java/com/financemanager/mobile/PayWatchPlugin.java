@@ -50,6 +50,7 @@ public class PayWatchPlugin extends Plugin {
         Notifier.ensureChannel(getContext());
         WatchPrefs.dropOldPlainLog(getContext());
         rebind();
+        Reminders.schedule(getContext());
         Intent i = getActivity().getIntent();
         if (i != null) handleOnNewIntent(i);
     }
@@ -100,17 +101,20 @@ public class PayWatchPlugin extends Plugin {
         } catch (Exception e) {
             r.put("log", new JSArray());
         }
+        r.put("maybe", WatchPrefs.maybeOn(getContext()));
+        r.put("remindOn", WatchPrefs.remindOn(getContext()));
+        r.put("remindFirst", WatchPrefs.remindFirst(getContext()));
+        r.put("remindEvery", WatchPrefs.remindEvery(getContext()));
+        r.put("remindDays", WatchPrefs.remindDays(getContext()));
+        r.put("quiet", WatchPrefs.quiet(getContext()));
+        r.put("remindWaiting", PendingStore.editReminders(getContext(), l -> l).length());
         r.put("sdk", Build.VERSION.SDK_INT);
         call.resolve(r);
     }
 
     /** Some phones (Realme, OPPO, Xiaomi…) stop the notification reader in the background: ask Android to reconnect it. */
     private void rebind() {
-        try {
-            if (listenerEnabled() && Build.VERSION.SDK_INT >= 24)
-                android.service.notification.NotificationListenerService.requestRebind(new ComponentName(getContext(), PayListenerService.class));
-        } catch (Exception ignored) {
-        }
+        Reminders.rebind(getContext());
     }
 
     private boolean batteryFree() {
@@ -219,7 +223,17 @@ public class PayWatchPlugin extends Plugin {
     public void setOptions(PluginCall call) {
         if (call.hasOption("smsOn")) WatchPrefs.setSmsOn(getContext(), Boolean.TRUE.equals(call.getBoolean("smsOn")));
         if (call.hasOption("credits")) WatchPrefs.setCredits(getContext(), Boolean.TRUE.equals(call.getBoolean("credits")));
+        if (call.hasOption("maybe")) WatchPrefs.setMaybeOn(getContext(), Boolean.TRUE.equals(call.getBoolean("maybe")));
         if (call.hasOption("skipPersonal")) WatchPrefs.setSkipPersonal(getContext(), Boolean.TRUE.equals(call.getBoolean("skipPersonal")));
+        if (call.hasOption("remindOn") || call.hasOption("remindFirst") || call.hasOption("remindEvery") || call.hasOption("remindDays") || call.hasOption("quiet")) {
+            WatchPrefs.setRemind(getContext(),
+                call.hasOption("remindOn") ? call.getBoolean("remindOn") : null,
+                call.hasOption("remindFirst") ? call.getInt("remindFirst") : null,
+                call.hasOption("remindEvery") ? call.getInt("remindEvery") : null,
+                call.hasOption("remindDays") ? call.getInt("remindDays") : null,
+                call.hasOption("quiet") ? call.getBoolean("quiet") : null);
+            Reminders.settingsChanged(getContext());
+        }
         if (call.hasOption("apps")) {
             Set<String> s = new HashSet<>();
             try {
@@ -318,6 +332,38 @@ public class PayWatchPlugin extends Plugin {
         call.resolve();
     }
 
+    /**
+     * The transactions still waiting in the app's Inbox. Reminders stop for every other one (you added or
+     * ignored it), and its alert is cleared.
+     */
+    @PluginMethod
+    public void setWaiting(PluginCall call) {
+        Set<String> ids = new HashSet<>();
+        try {
+            JSArray a = call.getArray("ids");
+            if (a == null) {
+                call.reject("ids missing");
+                return;
+            }
+            for (int i = 0; i < a.length(); i++) ids.add(a.getString(i));
+        } catch (Exception e) {
+            call.reject("bad ids");
+            return;
+        }
+        getBridge().execute(() -> {
+            Reminders.keepWaiting(getContext(), ids);
+            call.resolve();
+        });
+    }
+
+    /** Posts a sample reminder now. */
+    @PluginMethod
+    public void testReminder(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("shown", Reminders.test(getContext()));
+        call.resolve(r);
+    }
+
     @PluginMethod
     public void clearNotifications(PluginCall call) {
         NotificationManagerCompat.from(getContext()).cancelAll();
@@ -329,6 +375,7 @@ public class PayWatchPlugin extends Plugin {
         PendingStore.wipe(getContext());
         WatchPrefs.setApps(getContext(), new HashSet<>());
         WatchPrefs.setSmsOn(getContext(), false);
+        Reminders.schedule(getContext());
         call.resolve();
     }
 }
