@@ -333,7 +333,12 @@ if(V&&V.bio&&NATIVE&&!failWait())setTimeout(tryBio,250);
    ===================================================================================== */
 function startApp(B0){
 var PAY=sanitizePay(B0.pay);
-function persist(){var p=saveData(function(){return{S:S,pay:PAY};});autoTick();return p;}
+function persist(){var p=saveData(function(){return{S:S,pay:PAY};});autoTick();syncWaiting();return p;}
+/* tells Android which detected transactions are still waiting in Inbox, so it stops reminding you about the ones you added or ignored */
+var waitSig=null,waitT=null;
+function syncWaiting(){if(!NATIVE||LOCKING||typeof PAY==='undefined'||!PAY||!PAY.queue)return;clearTimeout(waitT);waitT=setTimeout(function(){
+  if(LOCKING)return;var ids=PAY.queue.map(function(q){return q.id;}),sig=ids.join(',');if(sig===waitSig)return;
+  nat('PayWatch','setWaiting',{ids:ids}).then(function(){waitSig=sig;},function(){});},300);}
 /* ---------- local storage ---------- */
 function blank(){return{v:2,currency:'Rs',cfgU:0,friends:[],trackers:[],txns:[],income:[],dead:{},updatedAt:0};}
 function uid(){return Math.random().toString(36).slice(2,9).replace(/[^a-z0-9]/g,'x');}
@@ -1421,7 +1426,7 @@ root.addEventListener('input',function(e){var t=e.target;
   if(t.id==='appq'){APPQ=t.value;var al=document.getElementById('applist');if(al)al.innerHTML=appsModal();}
   if(t.dataset&&t.dataset.i&&incForm){incForm[t.dataset.i]=t.value;if(t.dataset.i==='amount')fitAmt();}});
 onSaveError=function(e){toast(/quota|full/i.test(String(e&&(e.name+e.message)))?'Phone storage is full, couldn’t save.':'Couldn’t save your last change. Try again.');};
-pruneHist();
+pruneHist();syncWaiting();
 if(B0.notice)setTimeout(function(){modal={title:'Restored from backup',body:'<div class="s">'+esc(B0.notice)+'</div>'};render();},200);
 
 /* =====================================================================================
@@ -1582,7 +1587,7 @@ function xlSync(manual){var a=A();
     if(manual)toast(a.fileErr);
   }).then(function(){XSYNC=false;persistQuiet();if(xAgain){xAgain=false;xlTick();}cloudRender();});}
 /* saving settings about the file itself must not start another sync */
-function persistQuiet(){saveData(function(){return{S:S,pay:PAY};});}
+function persistQuiet(){saveData(function(){return{S:S,pay:PAY};});syncWaiting();}
 
 function xlChoose(mode){allowAway();
   CL('pickFile',{mode:mode}).then(function(r){var a=A();
@@ -1631,7 +1636,7 @@ if(CL){
 
 enter();render();
 /* ---------- automatic app updates ---------- */
-var APP_VERSION=10,updReady=false,swReg=null;
+var APP_VERSION=11,updReady=false,swReg=null;
 function busy(){return view==='add'||view==='edit'||view==='incform'||!!modal||!!payForm;}
 var updTarget=0;
 function applyUpdate(target){updTarget=target||updTarget;

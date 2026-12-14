@@ -29,6 +29,8 @@ The same Finance Manager (trackers, splits, paid-back marks, My spending, Excel 
 
 ### Inbox
 - **Waiting for you:** every detected transaction you haven't answered yet. Money out offers **Add expense**. Money in offers **Add as income** or **Friend paid me back**. Either can be ignored with **Ignore**.
+- **Reminders:** a transaction you haven't added or ignored is alerted again after 1 hour, 3 hours, then every 6 hours, for up to 3 days. Nothing is sent between 10 PM and 8 AM; those wait until 8 AM. Several at once come as one alert (*3 transactions not added yet*) that opens Inbox. Adding or ignoring it stops its reminders and clears its alert.
+- **Alerts on time:** battery savers can disconnect the notification reader in the background. The app now asks Android to reconnect it as soon as that happens and checks every 15 minutes, and payments found after a reconnect still get an alert. Setting **Keep detection running** is still the best protection.
 - **Tapping a payment notification** opens it after you unlock, even if the app had locked in the meantime. A transaction stays in the phone's encrypted queue until the app has saved it, so locking or closing the app can't lose it.
 - **Not added automatically:** messages from your watched apps that the app read but didn't suggest, with the reason. You can still add them.
 - **Last 7 days:** what was detected, from which app, the name, the amount and what you did (added as expense, added as income, friend paid back, ignored). It keeps **no message text and no account or phone numbers**.

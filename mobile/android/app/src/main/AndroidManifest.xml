@@ -17,6 +17,8 @@
     <!-- Needed by the app's built-in web view to load its own screens. The app never sends your data anywhere:
          there is no server, and its security policy only lets it load its own files. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- So payment reminders and the detection check start again after the phone restarts -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- So the "Choose apps to watch" list can show your installed apps -->
     <queries>
@@ -73,6 +75,17 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
+        <!-- Reminders for transactions not added yet, and the check that keeps detection connected.
+             Also set again after a restart or an app update, which clear alarms. -->
+        <receiver
+            android:name=".ReminderReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <provider
             android:name="androidx.core.content.FileProvider"

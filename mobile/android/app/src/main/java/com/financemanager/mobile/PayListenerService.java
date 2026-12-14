@@ -18,14 +18,28 @@ import java.util.Set;
  */
 public class PayListenerService extends NotificationListenerService {
 
+    /** Catch-up alerts only for notifications this recent: older ones are added quietly. */
+    static final long CATCH_UP_ALERT = 12 * 60 * 60_000L;
+
     @Override
     public void onListenerConnected() {
-        /* catch up on what's still in the notification shade */
+        /* catch up on what's still in the notification shade. If the reader was disconnected (a battery saver),
+           payments that came in meanwhile are found here, so alert about them now instead of adding them silently. */
         try {
+            long now = System.currentTimeMillis();
             StatusBarNotification[] active = getActiveNotifications();
-            if (active != null) for (StatusBarNotification sbn : active) handle(sbn, false);
+            if (active != null) for (StatusBarNotification sbn : active) handle(sbn, false, now - sbn.getPostTime() < CATCH_UP_ALERT);
         } catch (Exception ignored) {
         }
+        Reminders.schedule(this);
+    }
+
+    /** A battery saver or Android disconnected the reader: ask to be connected again straight away. */
+    @Override
+    public void onListenerDisconnected() {
+        PendingStore.log(this, "Detection", "Disconnected by the phone, reconnecting");
+        Reminders.rebind(this);
+        Reminders.schedule(this);
     }
 
     @Override
@@ -33,7 +47,11 @@ public class PayListenerService extends NotificationListenerService {
         handle(sbn, true);
     }
 
-    private void handle(StatusBarNotification sbn, boolean notify) {
+    private void handle(StatusBarNotification sbn, boolean live) {
+        handle(sbn, live, live);
+    }
+
+    private void handle(StatusBarNotification sbn, boolean live, boolean notify) {
         try {
             String pkg = sbn.getPackageName();
             if (pkg == null || pkg.equals(getPackageName())) return;
@@ -67,7 +85,10 @@ public class PayListenerService extends NotificationListenerService {
             /* the same notification re-posted or updated within 2 minutes: only once */
             int res = PendingStore.add(this, item, "app|" + pkg + "|" + all);
             boolean shown = res == PendingStore.ADDED && notify && Notifier.show(this, item);
-            PendingStore.log(this, name, !notify && res == PendingStore.ADDED ? "Added to Notifications (was already in the shade)" : WatchPrefs.outcome(res, shown, this));
+            if (res == PendingStore.ADDED && notify) Reminders.track(this, item);
+            PendingStore.log(this, name, !live && res == PendingStore.ADDED
+                ? (shown ? "Found after reconnecting · alert shown" : "Added to Notifications (was already in the shade)")
+                : WatchPrefs.outcome(res, shown, this));
         } catch (Exception e) {
             PendingStore.log(this, sbn.getPackageName(), "Error: " + e.getClass().getSimpleName());
         }

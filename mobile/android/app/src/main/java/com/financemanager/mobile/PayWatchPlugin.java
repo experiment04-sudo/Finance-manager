@@ -50,6 +50,7 @@ public class PayWatchPlugin extends Plugin {
         Notifier.ensureChannel(getContext());
         WatchPrefs.dropOldPlainLog(getContext());
         rebind();
+        Reminders.schedule(getContext());
         Intent i = getActivity().getIntent();
         if (i != null) handleOnNewIntent(i);
     }
@@ -106,11 +107,7 @@ public class PayWatchPlugin extends Plugin {
 
     /** Some phones (Realme, OPPO, Xiaomi…) stop the notification reader in the background: ask Android to reconnect it. */
     private void rebind() {
-        try {
-            if (listenerEnabled() && Build.VERSION.SDK_INT >= 24)
-                android.service.notification.NotificationListenerService.requestRebind(new ComponentName(getContext(), PayListenerService.class));
-        } catch (Exception ignored) {
-        }
+        Reminders.rebind(getContext());
     }
 
     private boolean batteryFree() {
@@ -318,6 +315,30 @@ public class PayWatchPlugin extends Plugin {
         call.resolve();
     }
 
+    /**
+     * The transactions still waiting in the app's Inbox. Reminders stop for every other one (you added or
+     * ignored it), and its alert is cleared.
+     */
+    @PluginMethod
+    public void setWaiting(PluginCall call) {
+        Set<String> ids = new HashSet<>();
+        try {
+            JSArray a = call.getArray("ids");
+            if (a == null) {
+                call.reject("ids missing");
+                return;
+            }
+            for (int i = 0; i < a.length(); i++) ids.add(a.getString(i));
+        } catch (Exception e) {
+            call.reject("bad ids");
+            return;
+        }
+        getBridge().execute(() -> {
+            Reminders.keepWaiting(getContext(), ids);
+            call.resolve();
+        });
+    }
+
     @PluginMethod
     public void clearNotifications(PluginCall call) {
         NotificationManagerCompat.from(getContext()).cancelAll();
@@ -329,6 +350,7 @@ public class PayWatchPlugin extends Plugin {
         PendingStore.wipe(getContext());
         WatchPrefs.setApps(getContext(), new HashSet<>());
         WatchPrefs.setSmsOn(getContext(), false);
+        Reminders.schedule(getContext());
         call.resolve();
     }
 }

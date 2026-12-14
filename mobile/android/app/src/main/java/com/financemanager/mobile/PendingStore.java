@@ -149,6 +149,83 @@ final class PendingStore {
         }
     }
 
+    /*
+     * Reminders: transactions you were alerted about and haven't added or ignored yet.
+     * Unlike "items", they stay here after the app has taken the transaction over (ack), until the
+     * app reports that you answered it (setWaiting). Kept encrypted with the rest of the queue.
+     */
+    private static final int MAX_REMIND = 100;
+
+    /** Starts reminding about this transaction; the first reminder is due at {@code next}. */
+    static void remindAdd(Context ctx, JSONObject item, long next) {
+        synchronized (LOCK) {
+            try {
+                JSONObject st = read(ctx);
+                JSONArray a = st.getJSONArray("remind");
+                String id = item.optString("id");
+                for (int i = 0; i < a.length(); i++) if (id.equals(a.getJSONObject(i).getJSONObject("item").optString("id"))) return;
+                JSONObject slim = new JSONObject();
+                for (String k : new String[] { "id", "amount", "currency", "dir", "merchant", "originName", "time" }) if (item.has(k)) slim.put(k, item.get(k));
+                a.put(new JSONObject().put("item", slim).put("n", 0).put("next", next).put("since", System.currentTimeMillis()));
+                while (a.length() > MAX_REMIND) a.remove(0);
+                write(ctx, st);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    interface RemindEdit {
+        /** Gets the reminder list ({item, n: reminders sent so far, next: when the next is due, since}) and returns the new one. */
+        JSONArray apply(JSONArray list) throws JSONException;
+    }
+
+    /** Reads, changes and saves the reminder list in one step, so a payment detected meanwhile isn't lost. */
+    static JSONArray editReminders(Context ctx, RemindEdit edit) {
+        synchronized (LOCK) {
+            try {
+                JSONObject st = read(ctx);
+                JSONArray before = st.getJSONArray("remind");
+                JSONArray after = edit.apply(new JSONArray(before.toString()));
+                if (!after.toString().equals(before.toString())) {
+                    st.put("remind", after);
+                    write(ctx, st);
+                }
+                return after;
+            } catch (Exception e) {
+                return new JSONArray();
+            }
+        }
+    }
+
+    /**
+     * The app's list of transactions still waiting for you. Reminders for anything not on it, and not
+     * still in this queue (detected after the app last looked), are dropped: you've answered them.
+     * Returns the ids that were dropped.
+     */
+    static java.util.Set<String> keepWaiting(Context ctx, java.util.Set<String> waiting) {
+        java.util.Set<String> dropped = new java.util.HashSet<>();
+        synchronized (LOCK) {
+            try {
+                JSONObject st = read(ctx);
+                java.util.Set<String> queued = new java.util.HashSet<>();
+                JSONArray items = st.getJSONArray("items");
+                for (int i = 0; i < items.length(); i++) queued.add(items.getJSONObject(i).optString("id"));
+                JSONArray a = st.getJSONArray("remind"), keep = new JSONArray();
+                for (int i = 0; i < a.length(); i++) {
+                    JSONObject e = a.getJSONObject(i);
+                    String id = e.getJSONObject("item").optString("id");
+                    if (waiting.contains(id) || queued.contains(id)) keep.put(e);
+                    else dropped.add(id);
+                }
+                if (dropped.isEmpty()) return dropped;
+                st.put("remind", keep);
+                write(ctx, st);
+            } catch (Exception ignored) {
+            }
+        }
+        return dropped;
+    }
+
     /** Detection log and "last read", kept encrypted with the queue (no amounts or message text). */
     static void log(Context ctx, String from, String what) {
         synchronized (LOCK) {
@@ -214,7 +291,8 @@ final class PendingStore {
 
     private static JSONObject read(Context ctx) throws Exception {
         File f = new File(ctx.getFilesDir(), FILE);
-        JSONObject empty = new JSONObject().put("items", new JSONArray()).put("seen", new JSONArray()).put("skipped", new JSONArray()).put("log", new JSONArray());
+        JSONObject empty = new JSONObject().put("items", new JSONArray()).put("seen", new JSONArray()).put("skipped", new JSONArray()).put("log", new JSONArray())
+            .put("remind", new JSONArray());
         if (!f.exists()) return empty;
         byte[] all = readAll(f);
         if (all.length < 13) return empty;
@@ -227,6 +305,7 @@ final class PendingStore {
             if (!o.has("seen")) o.put("seen", new JSONArray());
             if (!o.has("skipped")) o.put("skipped", new JSONArray());
             if (!o.has("log")) o.put("log", new JSONArray());
+            if (!o.has("remind")) o.put("remind", new JSONArray());
             return o;
         } catch (Exception e) {
             /* damaged or tampered file: the encryption check fails, so start clean rather than trust it */

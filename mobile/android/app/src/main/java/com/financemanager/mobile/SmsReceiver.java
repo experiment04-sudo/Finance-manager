@@ -30,7 +30,9 @@ public class SmsReceiver extends BroadcastReceiver {
                 StringBuilder b = bodies.get(from);
                 if (b == null) bodies.put(from, b = new StringBuilder());
                 b.append(m.getMessageBody());
-                if (!times.containsKey(from)) times.put(from, m.getTimestampMillis());
+                /* when it arrived on this phone. The SMS centre's own timestamp can be hours off (wrong time zone at
+                   some carriers), which made alerts look late and broke pairing with the bank app's notification. */
+                if (!times.containsKey(from)) times.put(from, System.currentTimeMillis());
             }
             for (Map.Entry<String, StringBuilder> e : bodies.entrySet()) {
                 String from = e.getKey(), body = e.getValue().toString();
@@ -49,6 +51,7 @@ public class SmsReceiver extends BroadcastReceiver {
                 }
                 int res = PendingStore.add(ctx, item, "sms|" + from + "|" + body);
                 boolean shown = res == PendingStore.ADDED && Notifier.show(ctx, item);
+                if (res == PendingStore.ADDED) Reminders.track(ctx, item);
                 PendingStore.log(ctx, "SMS " + from, WatchPrefs.outcome(res, shown, ctx));
             }
         } catch (Exception ignored) {
