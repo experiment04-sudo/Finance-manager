@@ -101,6 +101,7 @@ public class PayWatchPlugin extends Plugin {
         } catch (Exception e) {
             r.put("log", new JSArray());
         }
+        r.put("maybe", WatchPrefs.maybeOn(getContext()));
         r.put("remindOn", WatchPrefs.remindOn(getContext()));
         r.put("remindFirst", WatchPrefs.remindFirst(getContext()));
         r.put("remindEvery", WatchPrefs.remindEvery(getContext()));
@@ -222,6 +223,7 @@ public class PayWatchPlugin extends Plugin {
     public void setOptions(PluginCall call) {
         if (call.hasOption("smsOn")) WatchPrefs.setSmsOn(getContext(), Boolean.TRUE.equals(call.getBoolean("smsOn")));
         if (call.hasOption("credits")) WatchPrefs.setCredits(getContext(), Boolean.TRUE.equals(call.getBoolean("credits")));
+        if (call.hasOption("maybe")) WatchPrefs.setMaybeOn(getContext(), Boolean.TRUE.equals(call.getBoolean("maybe")));
         if (call.hasOption("skipPersonal")) WatchPrefs.setSkipPersonal(getContext(), Boolean.TRUE.equals(call.getBoolean("skipPersonal")));
         if (call.hasOption("remindOn") || call.hasOption("remindFirst") || call.hasOption("remindEvery") || call.hasOption("remindDays") || call.hasOption("quiet")) {
             WatchPrefs.setRemind(getContext(),

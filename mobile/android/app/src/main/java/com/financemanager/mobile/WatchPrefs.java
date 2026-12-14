@@ -50,6 +50,31 @@ final class WatchPrefs {
         p(c).edit().putBoolean("skipPersonal", on).apply();
     }
 
+    /** Alert "possible transaction" for messages that look money-related but couldn't be read fully. On by default. */
+    static boolean maybeOn(Context c) {
+        return p(c).getBoolean("maybe", true);
+    }
+
+    static void setMaybeOn(Context c, boolean on) {
+        p(c).edit().putBoolean("maybe", on).apply();
+    }
+
+    /* money words a bank or wallet app uses even when the app can't tell the amount or which way it went */
+    private static final java.util.regex.Pattern MONEY = java.util.regex.Pattern.compile(
+        "(?i)\\b(wallet|balance|account|a/c|acct|payment|transfer|transaction|money|funds?|top ?-?up|bill|ibft|raast|debit|credit|withdraw\\w*|deposit\\w*|cash)\\b");
+
+    /**
+     * A message that wasn't suggested, but still looks like money moved: it has an amount, or (for a watched app's
+     * notification) money words. You get a "possible transaction" alert for it, so nothing slips by unnoticed.
+     * Never for one-time codes, offers and ads, or money received when that's turned off.
+     */
+    static boolean maybe(Context c, PayParser.Result r, String text, boolean fromApp) {
+        if (!maybeOn(c) || r.otp || r.promo) return false;
+        if ("credit".equals(r.dir) && !credits(c)) return false;
+        if (r.amount > 0 || r.txn) return true;
+        return fromApp && text != null && MONEY.matcher(text).find();
+    }
+
     /* Reminders for transactions you haven't added or ignored (Settings → Payment detection → Reminders) */
     static final int[] REMIND_FIRST = { 30, 60, 120, 240 };      /* minutes */
     static final int[] REMIND_EVERY = { 3, 6, 12, 24 };          /* hours */

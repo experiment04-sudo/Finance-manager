@@ -59,6 +59,38 @@ final class Notifier {
         return notify(ctx, SUMMARY_ID, n);
     }
 
+    /**
+     * "Possible transaction": a message from a bank or wallet that looks like money moved but couldn't be read
+     * fully (no clear amount, or not clear which way). Tapping opens Inbox, where it's under "Not added automatically".
+     */
+    static boolean maybe(Context ctx, JSONObject item) {
+        try {
+            ensureChannel(ctx);
+            String app = item.optString("originName", "SMS");
+            long amt = item.optLong("amount", -1);
+            String cur = item.optString("currency", "");
+            String title = "Possible transaction in " + app;
+            if (amt > 0) title += ": " + (cur.isEmpty() ? "" : cur.toUpperCase(java.util.Locale.ROOT).replace("RS", "Rs") + " ") + PayParser.formatAmount(amt);
+            String body = "Our system detected a transaction but couldn't read all of it. Tap to check it and add it";
+            NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CHANNEL)
+                .setSmallIcon(R.drawable.ic_stat_pay)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicVersion(ctx))
+                .setAutoCancel(true)
+                .setContentIntent(open(ctx, INBOX));
+            long when = item.optLong("time", 0);
+            if (when > 0) b.setWhen(when).setShowWhen(true);
+            return notify(ctx, item.optString("id").hashCode(), b.build());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     /** Takes the alert for this transaction off the screen (you've answered it in the app). */
     static void cancel(Context ctx, String id) {
         try {

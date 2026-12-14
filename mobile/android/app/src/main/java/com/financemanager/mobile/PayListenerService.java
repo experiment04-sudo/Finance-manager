@@ -78,8 +78,11 @@ public class PayListenerService extends NotificationListenerService {
             if (!WatchPrefs.wanted(this, r)) {
                 String why = WatchPrefs.reason(this, r);
                 int res = PendingStore.addSkipped(this, item, why);
+                /* couldn't read it fully, but it looks like money moved: tell you anyway */
+                boolean maybe = res == PendingStore.ADDED && notify && WatchPrefs.maybe(this, r, all, true) && Notifier.maybe(this, item);
                 PendingStore.log(this, name, res == PendingStore.FAILED ? "Error saving it: " + PendingStore.lastError
-                    : res == PendingStore.DUPLICATE ? "Same message again within 2 min" : "Not added automatically: " + why);
+                    : res == PendingStore.DUPLICATE ? "Same message again within 2 min"
+                    : "Not added automatically: " + why + (maybe ? " · possible transaction alert shown" : ""));
                 return;
             }
             /* the same notification re-posted or updated within 2 minutes: only once */

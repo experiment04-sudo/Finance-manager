@@ -44,8 +44,10 @@ public class SmsReceiver extends BroadcastReceiver {
                 if (!WatchPrefs.wanted(ctx, r)) {
                     if (r.amount > 0) {
                         String why = WatchPrefs.reason(ctx, r);
-                        PendingStore.addSkipped(ctx, item, why);
-                        PendingStore.log(ctx, "SMS " + from, "Not added automatically: " + why);
+                        int res = PendingStore.addSkipped(ctx, item, why);
+                        /* an SMS with an amount the app couldn't place: still alert, as a possible transaction */
+                        boolean maybe = res == PendingStore.ADDED && WatchPrefs.maybe(ctx, r, body, false) && Notifier.maybe(ctx, item);
+                        PendingStore.log(ctx, "SMS " + from, "Not added automatically: " + why + (maybe ? " · possible transaction alert shown" : ""));
                     }
                     continue;
                 }
